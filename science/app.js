@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261127-091454';
+const VERSION = '20261127-091639';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -182,7 +182,7 @@ const parentKey = () => localStorage.getItem(LS_PARENT);
 function scheduleSync(ms = 2500) { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), ms); }
 function paintSyncPill() {
   const p = document.getElementById('sync-pill');
-  if (!p || MODE !== 'student') return;
+  if (!p || MODE !== 'student' || !COURSE) return;
   if (!COURSE || !COURSE.api || !studentKey()) { p.hidden = false; p.className = 'sync-pill off'; p.textContent = 'This phone only'; return; }
   const m = syncMeta();
   p.hidden = false;
@@ -213,7 +213,7 @@ async function api(method, payload) {
   return r.json();
 }
 async function syncNow(opts = {}) {
-  if (MODE !== 'student' || !COURSE.api || !studentKey()) { paintSyncPill(); return; }
+  if (!COURSE || !S || MODE !== 'student' || !COURSE.api || !studentKey()) { paintSyncPill(); return; }
   if (syncing) { syncAgain = true; return; }
   syncing = true;
   const sentAt = S.updatedAt;
@@ -238,7 +238,7 @@ async function syncNow(opts = {}) {
   }
 }
 async function pullAndMerge() {
-  if (!COURSE.api || !studentKey()) return;
+  if (!COURSE || !S || !COURSE.api || !studentKey()) return;
   try {
     const j = await api('GET', { k: studentKey() });
     if (j.ok && j.state) {
@@ -908,9 +908,10 @@ document.addEventListener('change', guard((ev) => {
   if (el.dataset.actionChange === 'name') { S.profile.name = el.value.trim().slice(0, 40) || 'Isla'; save(); toast('Saved.'); }
   if (el.dataset.actionChange === 'start' && el.value) { S.profile.start = el.value; save(); toast('Plan start date saved.'); }
 }));
-window.addEventListener('online', () => { paintSyncPill(); if (MODE === 'parent') parentFetch(); else scheduleSync(500); });
+window.addEventListener('online', () => { if (!COURSE) return; paintSyncPill(); if (MODE === 'parent') parentFetch(); else scheduleSync(500); });
 window.addEventListener('offline', paintSyncPill);
 document.addEventListener('visibilitychange', () => {
+  if (!COURSE || (MODE === 'student' && !S)) return; // still starting up
   if (document.visibilityState !== 'visible') { if (MODE === 'student' && syncMeta().dirtySince) syncNow(); return; }
   if (MODE === 'parent') return parentFetch();
   const page = (location.hash || '#/today').replace(/^#\/?/, '').split('/')[0];
