@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261127-091747';
+const VERSION = '20261127-091853';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -799,10 +799,10 @@ function renderParent() {
   const stale = cached.fetchedAt && Date.now() - cached.fetchedAt > 15 * 60000;
   app().innerHTML = `<section class="hello"><h1>${esc(st.profile.name || 'Isla')}'s science</h1>
       <p class="sub">Parent view · ${fmt(today())}</p></section>
-    <div class="card quiet small">${cached.state ? `Last saved from ${esc(st.profile.name || 'Isla')}'s phone <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : 'Nothing saved from Isla\'s phone yet. It appears here after her first session with the app linked.'}
+    <div class="card quiet small">${hasProgress(cached.state) ? `Last saved from ${esc(st.profile.name || 'Isla')}'s phone <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : 'Connected, but nothing from Isla\'s phone yet. Her progress appears here after her first check-up or lesson with the app linked.'}
       ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. Updates itself every few minutes.</span>`}
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
-    <div class="section">${cached.state ? progressHTML(st, true) : ''}</div>`;
+    <div class="section">${hasProgress(cached.state) ? progressHTML(st, true) : ''}</div>`;
 }
 async function parentFetch(loud) {
   if (!COURSE.api) return renderParent();
