@@ -182,7 +182,18 @@ label.lab { display: block; font-weight: 700; margin-top: 12px; }
 .opt .k { flex: none; width: 26px; height: 26px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: .85rem; }
 .opt.right { border-color: var(--ok); background: var(--ok-soft); }
 .opt.wrong { border-color: var(--bad); background: var(--bad-soft); }
-.opt.picked { border-color: var(--accent); }
+.opt.picked { border-color: var(--accent); background: var(--soft); }
+.opt.picked .k { background: var(--accent); border-color: var(--accent); color: #fff; }
+.q-text.prose { font-size: 1.08rem; }
+.q-text .tbl, .test-stem .tbl { font-weight: 400; }
+.test-stem { margin-bottom: 4px; }
+.test-part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.test-part .q-text { margin-bottom: 10px; }
+.test-part.solo { margin-top: 6px; padding-top: 0; border-top: 0; }
+.list li.test-row .grow b { font-weight: 800; }
+.test-mark { flex: none; width: 10px; text-align: center; font-size: .8rem; color: var(--accent); }
+.book-ref { font-size: .88rem; color: var(--dim); background: var(--panel-2); border: 1px solid var(--line); border-left: 4px solid var(--chem); border-radius: 12px; padding: 9px 12px; margin-bottom: 14px; line-height: 1.45; }
+.book-ref b { color: var(--ink); }
 .opt[disabled] { cursor: default; color: inherit; }
 .opt.unsure { justify-content: center; border-style: dashed; color: var(--dim); font-weight: 600; }
 .why { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }

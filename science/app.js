@@ -2,18 +2,19 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261127-091853';
+const VERSION = '20261127-102100';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
 const LS_SYNC = 'isla-science-sync';
 const LS_PARENT_CACHE = 'isla-science-parent-cache';
+const LS_TEST = 'isla-science-test-draft'; // a monthly test in progress, so closing the app loses nothing
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until an item comes back, by box
 const REVIEW_LIMIT = 8;
 const QUIZ_SIZE = 10;
 
 let COURSE = null, S = null, MODE = 'student', RUN = null, CHECKUPS = null;
-const LESSONS = {};
+const LESSONS = {}, TESTS = {};
 let hadController = false, updateWaiting = false;
 
 /* ---------------- small helpers ---------------- */
@@ -67,6 +68,26 @@ async function getLesson(id) {
   return LESSONS[id];
 }
 const lessonMeta = (id) => COURSE.lessons.find((l) => l.id === id);
+async function getTest(id) {
+  if (!TESTS[id]) TESTS[id] = await loadJSON(`tests/${id}.json`);
+  return TESTS[id];
+}
+const testMeta = (id) => (COURSE.tests || []).find((t) => t.id === id);
+
+/* ---------------- book page references (Isla's Collins Student's Book, 2nd edition) ---------------- */
+const pagesTxt = (r) => (r.to && r.to !== r.from ? `pages ${r.from} to ${r.to}` : `page ${r.from}`);
+const bookRefs = (id) => ((lessonMeta(id) || {}).book || []);
+function bookLine(id) {
+  const refs = bookRefs(id), main = refs.filter((r) => !r.extra), extra = refs.filter((r) => r.extra);
+  if (!refs.length) return '';
+  const one = (r) => `<b>${esc(r.title)}</b>, ${pagesTxt(r)}`;
+  return `<div class="book-ref">${main.length ? `In your book: ${main.map(one).join(', and ')}` : ''}${main.length && extra.length ? '<br>' : ''}${extra.length ? `For the practical paper: ${extra.map(one).join(', and ')}` : ''}</div>`;
+}
+function bookPractice(id) {
+  const ch = bookRefs(id).filter((r) => r.topic), ans = COURSE.book && COURSE.book.answers;
+  if (!ch.length) return '';
+  return `<p class="small muted" style="margin-top:14px;text-align:center">More practice: the questions in your book's ${ch.map((r) => `${esc(r.title)} chapter (${pagesTxt(r)})`).join(' and ')}.${ans ? ` The book's answers are at the back, ${pagesTxt(ans)}.` : ''}</p>`;
+}
 
 /* ---------------- state ---------------- */
 function blankState() {
@@ -154,6 +175,27 @@ function weekCount(st = S) {
   const planned = we < start ? 0 : studyDaysBetween(ws < start ? start : ws, we, st);
   return { done, planned };
 }
+
+/* ---------------- monthly tests ----------------
+   One per month from January 2027. Each covers the lessons the plan puts in its month (the first one
+   also covers December) and falls due once all of them are done, so it follows Isla's real pace. */
+const monthTests = (st = S) => (st.quizzes || []).filter((q) => q.kind === 'month');
+const weekQuizzes = (st = S) => (st.quizzes || []).filter((q) => q.kind !== 'month');
+const testTaken = (id, st = S) => monthTests(st).find((q) => q.test === id);
+const allDone = (ids, st = S) => ids.every((id) => st.lessons[id] && st.lessons[id].done);
+function testDue(st = S) { return (COURSE.tests || []).find((t) => !testTaken(t.id, st) && t.lessons.length && allDone(t.lessons, st)); }
+function nextTest(st = S) { return (COURSE.tests || []).find((t) => !testTaken(t.id, st)); }
+function testDate(t, st = S, p = projection(st)) {
+  // the day of the test's last lesson: when it was done, or when the plan expects it
+  let last = null;
+  for (const id of t.lessons) {
+    const rec = st.lessons[id];
+    const d = rec && rec.done ? rec.done : p.dates[id];
+    if (d && (!last || d > last)) last = d;
+  }
+  return last;
+}
+const testDraft = () => { try { return JSON.parse(localStorage.getItem(LS_TEST)); } catch (e) { return null; } };
 
 /* ---------------- spaced review ---------------- */
 function itemsFor(lesson) {
@@ -292,7 +334,8 @@ function buildSummary(st) {
   const s = status(st), sc = scoreStats(st), p = projection(st), wk = weekCount(st), subj = bySubject(st);
   const last = (st.sessions || []).filter((x) => x.kind === 'lesson').slice(-1)[0];
   const onPlan = s.before ? `Starts ${fmt(st.profile.start || COURSE.start, true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} lessons ahead` : `${-s.diff} lessons behind`;
-  const quiz = (st.quizzes || []).slice(-1)[0];
+  const quiz = weekQuizzes(st).slice(-1)[0];
+  const mt = monthTests(st).slice(-1)[0], due = testDue(st), nt = nextTest(st), ntDate = nt && !due ? testDate(nt, st, p) : null;
   const summary = [
     ['Last updated', `${fmt(today(), true)} ${fmtTime(Date.now())}`],
     ['Lessons done', `${s.done} of ${COURSE.lessons.length}`],
@@ -304,6 +347,8 @@ function buildSummary(st) {
     ['Quick-check score, last 10 lessons', sc.check === null ? '-' : `${sc.check}%`],
     ['Exam questions (self-marked), last 10', sc.exam === null ? '-' : `${sc.exam}%`],
     ['Last weekly quiz', quiz ? `${quiz.score}/${quiz.of} on ${fmt(quiz.date)}` : '-'],
+    ['Last monthly test', mt ? `${mt.title}: ${mt.score}/${mt.of} (${pct(mt.score, mt.of)}%) on ${fmt(mt.date)}` : 'None yet'],
+    ['Next monthly test', due ? `${due.title}: ready now` : nt ? `${nt.title}${ntDate ? `, planned for ${fmt(ntDate, true)}` : ''}` : '-'],
     ['Biology lessons', `${subj.Biology.done} of ${subj.Biology.total}`],
     ['Chemistry lessons', `${subj.Chemistry.done} of ${subj.Chemistry.total}`],
     ['Physics lessons', `${subj.Physics.done} of ${subj.Physics.total}`],
@@ -321,7 +366,9 @@ function buildSummary(st) {
     x.examOf ? `${x.exam}/${x.examOf}` : '-', String(x.minutes || ''),
   ]);
   const checkups = Object.entries(st.checkups || {}).map(([k, c]) => [fmt(c.date, true), k, `${c.score}/${c.of}`, checkupGaps(c).join('; ')]);
-  const quizzes = (st.quizzes || []).slice().reverse().map((q) => [fmt(q.date, true), 'Weekly quiz', `${q.score}/${q.of}`]);
+  const quizzes = (st.quizzes || []).slice().reverse().map((q) => (q.kind === 'month'
+    ? [fmt(q.date, true), q.title || 'Monthly test', `${q.score}/${q.of} (${pct(q.score, q.of)}%): multiple choice ${q.mcq}/${q.mcqOf}, written ${q.written}/${q.writtenOf}`]
+    : [fmt(q.date, true), 'Weekly quiz', `${q.score}/${q.of}`]));
   const flags = (st.flags || []).slice().reverse().map((f) => [fmt(f.date, true), f.lesson, f.where, f.note]);
   return { summary, sessions, checkups, quizzes, flags };
 }
@@ -334,11 +381,11 @@ function route() {
   if (/^#(join|parent)=/.test(location.hash)) { readHashKeys(); location.reload(); return; } // link opened in a tab that already had the app
   const parts = (location.hash || '#/today').replace(/^#\/?/, '').split('/');
   const [page, arg] = parts;
-  document.body.classList.toggle('in-run', ['lesson', 'review', 'quiz', 'checkup'].includes(page));
+  document.body.classList.toggle('in-run', ['lesson', 'review', 'quiz', 'checkup', 'test'].includes(page));
   window.scrollTo(0, 0);
   if (MODE === 'parent') return renderParent();
   if (updateWaiting && ['today', 'plan', 'progress', 'settings', ''].includes(page)) { location.reload(); return; }
-  if (page !== 'lesson' && page !== 'review' && page !== 'quiz' && page !== 'checkup') RUN = null;
+  if (!['lesson', 'review', 'quiz', 'checkup', 'test'].includes(page)) RUN = null;
   switch (page) {
     case 'plan': setTab('plan'); return renderPlan();
     case 'progress': setTab('progress'); return renderProgress();
@@ -347,6 +394,7 @@ function route() {
     case 'review': return guard(openReview)();
     case 'quiz': return guard(openQuiz)();
     case 'checkup': return guard(openCheckup)(arg);
+    case 'test': return guard(openTest)(arg);
     default: setTab('today'); return renderToday();
   }
 }
@@ -377,6 +425,7 @@ function renderToday() {
       <div class="step-label">${head}</div>
       <h2><span class="subj ${next.subject}"></span> ${esc(next.title)}</h2>
       <p class="muted small">${esc(next.subject === 'Start' ? 'Start here' : next.subject)} · about ${next.minutes} minutes${next.ext ? ' · includes Extended content' : ''}</p>
+      ${(next.book || []).filter((r) => !r.extra).length ? `<p class="tiny muted" style="margin-top:4px">In your book: ${(next.book || []).filter((r) => !r.extra).map((r) => `${esc(r.title)}, ${pagesTxt(r)}`).join(', and ')}</p>` : ''}
       ${note ? `<p class="small" style="margin-top:8px">${note}</p>` : ''}
       <ol class="small" style="margin-top:10px">
         ${rev ? `<li>Review: ${rev} questions on earlier lessons (about ${Math.max(2, Math.round(rev * 0.4))} minutes)</li>` : ''}
@@ -394,8 +443,20 @@ function renderToday() {
         ? `<span class="chip ok">${k[0].toUpperCase() + k.slice(1)} ✓ ${S.checkups[k].score}/${S.checkups[k].of}</span>`
         : `<a class="btn soft small" href="#/checkup/${k}">${k[0].toUpperCase() + k.slice(1)}</a>`).join('')}</div>
     </div>` : '';
+  const tdue = testDue();
+  let testCard = '';
+  if (tdue && !tdue.file) {
+    testCard = `<div class="card"><h2>${esc(tdue.title)}</h2><p class="small muted">You have done every lesson it covers, but the test itself is still being written. It appears here as soon as it is ready.</p></div>`;
+  } else if (tdue) {
+    const draft = testDraft(), going = draft && draft.id === tdue.id && draft.stage !== 'intro';
+    testCard = `<div class="card feature"><div class="step-label">Monthly test</div><h2>${esc(tdue.title)} is ready</h2>
+      <p class="small">The real exam format: multiple choice first, then written questions you mark yourself. ${tdue.marks} marks, about ${tdue.minutes} minutes. Best done in one go, with no notes. A calculator is fine.</p>
+      <p class="small muted" style="margin-top:6px">It covers ${esc(tdue.covers ? tdue.covers.charAt(0).toLowerCase() + tdue.covers.slice(1) : 'this month\'s lessons')}, and counts as this week's quiz.</p>
+      <a class="btn small" style="margin-top:12px" href="#/test/${tdue.id}">${going ? 'Carry on with the test' : 'Start the test'}</a></div>`;
+  }
   const sinceQuiz = lessonsSinceQuiz();
-  const quizCard = sinceQuiz.length >= 5 ? `<div class="card"><h2>Weekly quiz ready</h2>
+  // while a monthly test is waiting it stands in for the weekly quiz, so there are never two tests at once
+  const quizCard = !tdue && sinceQuiz.length >= 5 ? `<div class="card"><h2>Weekly quiz ready</h2>
       <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons and a few older ones. About 8 minutes.</p>
       <a class="btn soft small" style="margin-top:12px" href="#/quiz">Start the quiz</a></div>` : '';
   const extraReview = s.todayDone && due ? '' : '';
@@ -403,7 +464,7 @@ function renderToday() {
   app().innerHTML = `
     <section class="hello"><h1>Kia ora, ${esc(S.profile.name || 'Isla')}</h1>
       <p class="sub">${fmt(t)} ${statusChip()}</p></section>
-    ${main}${checkCard}${quizCard}${extraReview}
+    ${main}${checkCard}${testCard}${quizCard}${extraReview}
     <div class="kpis section">
       <div class="kpi"><b>${s.done}</b><span>of ${COURSE.lessons.length} lessons</span></div>
       <div class="kpi"><b>${streak()}</b><span>day streak</span></div>
@@ -411,7 +472,7 @@ function renderToday() {
     </div>`;
 }
 function lessonsSinceQuiz() {
-  const last = (S.quizzes || []).slice(-1)[0];
+  const last = (S.quizzes || []).slice(-1)[0]; // a monthly test counts as that week's quiz
   const since = last ? last.t : 0;
   return doneIds().filter((id) => (S.lessons[id].t || 0) > since && id !== 'S00');
 }
@@ -465,7 +526,7 @@ function renderLesson(lesson) {
       ? '<div class="callout remember"><b>Stretch</b> Parts marked Extended are needed for grades above C. Read them, even if they feel hard at first.</div>'
       : '<div class="callout note">Going deeper: the why behind it, and the traps.</div>') : '';
     const nextLabel = ['Next: Exam level', 'Next: In depth', 'Next: Must know'][st];
-    body = `${intro}<div class="prose">${lesson.layers[key]}</div>
+    body = `${st === 0 ? bookLine(lesson.id) : ''}${intro}<div class="prose">${lesson.layers[key]}</div>
       <div class="step-nav">${st > 0 ? '<button class="btn ghost" data-action="step" data-d="-1">Back</button>' : ''}<button class="btn" data-action="step" data-d="1">${nextLabel} →</button></div>
       ${flagBox(STEPS[st])}`;
   } else if (st === 3) {
@@ -513,6 +574,7 @@ function renderDone(lesson) {
       <p style="margin-top:8px"><b>${ex}/${exOf}</b> on the exam question${lesson.examQs.length > 1 ? 's' : ''}${RUN.review ? ` · review ${RUN.review.score}/${RUN.review.of}` : ''}</p>
       <p style="margin-top:12px">${RUN.repeat ? 'Practice run done. Your saved scores have not changed.' : msg}</p>
     </div>
+    ${bookPractice(lesson.id)}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>
     ${next && next.ready && !RUN.repeat ? `<p class="small muted" style="margin-top:14px;text-align:center">Next time: ${esc(next.title)}</p>` : ''}`;
 }
@@ -539,10 +601,19 @@ async function buildReviewQueue(keys) {
   const out = [];
   for (const key of keys) {
     const [id, ref] = key.split(':');
+    const n = Number(ref.slice(1));
+    if (id[0] === 'T') { // a multiple choice question missed in a monthly test, e.g. T2027-01:m4
+      try {
+        const test = await getTest(id.slice(1)), q = test.mcq[n];
+        if (!q) continue;
+        const order = shuffle([0, 1, 2, 3]);
+        out.push({ key, type: 'q', lesson: q.lesson, from: test.title, q: q.q, options: order.map((k) => q.options[k]), answer: order.indexOf(q.answer), why: q.why });
+      } catch (e) { /* offline and not saved yet: it comes back next time */ }
+      continue;
+    }
     const meta = lessonMeta(id);
     if (!meta || !meta.ready) continue;
     const lesson = await getLesson(id);
-    const n = Number(ref.slice(1));
     if (ref[0] === 'q' && lesson.check[n]) {
       const q = lesson.check[n];
       const order = shuffle([0, 1, 2, 3]);
@@ -578,7 +649,7 @@ function renderReview() {
     return;
   }
   const meta = lessonMeta(item.lesson);
-  const from = `<p class="tiny muted" style="margin-bottom:6px">From: ${esc(meta ? meta.title : item.lesson)}</p>`;
+  const from = `<p class="tiny muted" style="margin-bottom:6px">From: ${esc(item.from ? `${item.from}${meta ? ` (${meta.title})` : ''}` : meta ? meta.title : item.lesson)}</p>`;
   if (item.type === 'q') {
     const a = item.picked;
     app().innerHTML = head + `<div class="q-count">Item ${r.i + 1} of ${r.queue.length}</div>${from}<div class="q-text">${item.q}</div>
@@ -650,6 +721,117 @@ function renderQuiz() {
       <div class="step-nav"><button class="btn" data-action="quiz-next">Next →</button></div>` : ''}`;
 }
 
+/* ---------------- monthly test ----------------
+   Section A: multiple choice, no answers shown until the end (like the real paper). Section B: written
+   questions in parts, answered first, then self-marked against the mark scheme. Saved like a quiz. */
+async function openTest(id) {
+  const meta = testMeta(id);
+  if (!meta || !meta.file) { toast('That test is not ready yet.'); return go('#/today'); }
+  const test = await getTest(id);
+  if (!RUN || RUN.kind !== 'test' || RUN.id !== id) {
+    const d = testDraft();
+    RUN = d && d.id === id && !testTaken(id) ? Object.assign({ kind: 'test' }, d)
+      : { kind: 'test', id, stage: 'intro', i: 0, picks: [], w: 0, texts: [], ticks: [], revealed: false, started: null };
+  }
+  renderTest(test);
+}
+function saveTestDraft() {
+  if (!RUN || RUN.kind !== 'test' || RUN.stage === 'done') return;
+  const { id, stage, i, picks, w, texts, ticks, revealed, started } = RUN;
+  try { localStorage.setItem(LS_TEST, JSON.stringify({ id, stage, i, picks, w, texts, ticks, revealed, started })); } catch (e) { /* storage full: the test still works */ }
+}
+function testScores(test, r) {
+  const mcq = test.mcq.filter((q, k) => r.picks[k] === q.answer).length;
+  const parts = test.structured.map((sq, w) => sq.parts.map((p, k) => Math.min(((r.ticks[w] || [])[k] || []).length, p.max)));
+  const written = parts.flat().reduce((a, b) => a + b, 0);
+  const revisit = [];
+  const add = (id) => { if (id && !revisit.includes(id)) revisit.push(id); };
+  test.mcq.forEach((q, k) => { if (r.picks[k] !== q.answer) add(q.lesson); });
+  test.structured.forEach((sq, w) => sq.parts.forEach((p, k) => { if (parts[w][k] < p.max / 2) add(p.lesson); }));
+  const order = COURSE.lessons.map((l) => l.id);
+  revisit.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  return { mcq, written, score: mcq + written, of: test.mcq.length + test.writtenOf, revisit };
+}
+function renderTest(test) {
+  const r = RUN, nq = test.mcq.length, nw = test.structured.length;
+  const taken = testTaken(test.id);
+  const pos = r.stage === 'mcq' ? r.i : r.stage === 'written' ? nq + r.w : nq + nw;
+  const head = `<div class="run-head"><div class="row between"><a class="back" href="#/today">← Today</a><span class="chip acc">Monthly test</span></div>
+    <h1>${esc(test.title)}</h1>${r.stage === 'intro' ? '' : `<div class="dots">${Array.from({ length: nq + nw }, (_, k) => `<i class="${k < pos ? 'done' : k === pos ? 'on' : ''}"></i>`).join('')}</div>`}</div>`;
+  if (taken && r.stage !== 'done') {
+    app().innerHTML = head + `<div class="card"><h2>Done on ${fmt(taken.date)}</h2><p class="small">You scored <b>${taken.score}/${taken.of}</b> (${pct(taken.score, taken.of)}%). Your results are on the Progress page.</p></div>
+      <div class="step-nav"><a class="btn" href="#/progress">See Progress</a></div>`;
+    return;
+  }
+  if (r.stage === 'intro') {
+    app().innerHTML = head + `<div class="card feature">
+        ${test.covers ? `<p><b>Covers:</b> ${esc(test.covers)}.</p>` : ''}${test.intro ? `<div class="small" style="margin-top:8px">${test.intro}</div>` : ''}
+        <ul class="small" style="margin-top:10px">
+          <li><b>Section A</b>: ${nq} multiple choice questions, 1 mark each, like the multiple choice paper.</li>
+          ${nw ? `<li><b>Section B</b>: ${nw} written question${nw === 1 ? '' : 's'} in parts, ${test.writtenOf} marks, like the written paper. You write your answers, then mark them yourself against the mark scheme.</li>` : ''}
+        </ul>
+        <p class="small" style="margin-top:10px"><b>${test.marks} marks, about ${test.minutes} minutes.</b> Exam rules: no notes, no looking things up, a calculator is fine. Answers are shown at the end, not as you go.</p>
+        <p class="small muted" style="margin-top:8px">If you have to stop, everything you have done is kept. Come back to it from the Today page.</p>
+      </div>
+      <div class="step-nav"><button class="btn" data-action="test-start">Start Section A →</button></div>`;
+    return;
+  }
+  if (r.stage === 'mcq') {
+    const q = test.mcq[r.i], pick = r.picks[r.i];
+    app().innerHTML = head + `<div class="step-label">Section A · multiple choice</div>
+      <div class="q-count">Question ${r.i + 1} of ${nq} <span class="marks">[1]</span></div>
+      <div class="q-text prose">${q.q}</div>
+      <div class="opts">${q.options.map((o, k) => `<button class="opt ${pick === k ? 'picked' : ''}" data-action="test-pick" data-k="${k}"><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`).join('')}</div>
+      <div class="step-nav">${r.i > 0 ? '<button class="btn ghost" data-action="test-mcq" data-d="-1">Back</button>' : ''}
+        <button class="btn" data-action="test-mcq" data-d="1" ${pick === undefined ? 'disabled' : ''}>${r.i + 1 < nq ? 'Next →' : nw ? 'Go to Section B →' : 'Finish →'}</button></div>
+      <p class="tiny muted" style="margin-top:12px">Not sure? Rule out the ones you know are wrong and pick the best of the rest. A wrong answer loses nothing.</p>`;
+    return;
+  }
+  if (r.stage === 'written') {
+    const sq = test.structured[r.w], texts = r.texts[r.w] || [], ticks = r.ticks[r.w] || [];
+    app().innerHTML = head + `<div class="step-label">Section B · written question ${r.w + 1} of ${nw}</div>
+      ${r.w === 0 && !r.revealed ? '<div class="callout note">Write an answer to every part first, then show the mark scheme. Aim for one clear point per mark.</div>' : ''}
+      <div class="q-count">Question ${nq + r.w + 1} <span class="marks">[${sq.marks} marks]</span></div>
+      ${sq.stem ? `<div class="prose test-stem">${sq.stem}</div>` : ''}
+      ${sq.parts.map((p, k) => `<div class="${sq.parts.length > 1 || p.label ? 'test-part' : 'test-part solo'}">
+        ${sq.parts.length > 1 || p.label ? `<div class="q-count">${esc(p.label)} <span class="marks">[${p.marks} mark${p.marks === 1 ? '' : 's'}]</span></div>` : ''}
+        <div class="q-text prose">${p.q}</div>
+        <textarea class="answer" data-part="${k}" placeholder="Your answer${p.marks > 1 ? `: aim for ${p.marks} separate points` : ''}" ${r.revealed ? 'readonly' : ''}>${esc(texts[k] || '')}</textarea>
+        ${r.revealed ? `<p class="small" style="margin-top:12px"><b>Mark scheme.</b> Tick each point you made (same idea, different words is fine). Maximum ${p.max}.</p>
+          <ul class="points">${p.points.map((pt, j) => `<li><label><input type="checkbox" data-tpart="${k}" data-point="${j}" ${(ticks[k] || []).includes(j) ? 'checked' : ''}><span>${pt}</span></label></li>`).join('')}</ul>
+          ${p.tip ? `<div class="callout tip"><b>Tip</b> ${p.tip}</div>` : ''}` : ''}
+      </div>`).join('')}
+      <div class="step-nav">${r.revealed ? `<button class="btn" data-action="test-save-written">${r.w + 1 < nw ? 'Save my marks and go on →' : 'Save my marks and see my score →'}</button>`
+        : `${r.w === 0 ? '<button class="btn ghost" data-action="test-back-to-a">Back</button>' : ''}<button class="btn" data-action="test-reveal">Show the mark scheme</button>`}</div>`;
+    return;
+  }
+  // done: save once, then show the result
+  const sc = testScores(test, r);
+  if (!r.saved && !taken) {
+    r.saved = true;
+    const minutes = r.started ? Math.max(1, Math.min(180, Math.round((Date.now() - r.started) / 60000))) : null;
+    S.quizzes.push({ id: uid(), t: Date.now(), date: today(), kind: 'month', test: test.id, title: test.title, score: sc.score, of: sc.of,
+      mcq: sc.mcq, mcqOf: nq, written: sc.written, writtenOf: test.writtenOf, minutes, revisit: sc.revisit, auto: !!test.auto,
+      picks: r.picks.slice(), answers: r.texts.flat().map((x) => (x || '').slice(0, 1500)) });
+    test.mcq.forEach((q, k) => { if (r.picks[k] !== q.answer) scheduleItem(q.key, false); });
+    save();
+    try { localStorage.removeItem(LS_TEST); } catch (e) { /* nothing to clear */ }
+  }
+  const p100 = pct(sc.score, sc.of);
+  const msg = p100 >= 70 ? 'That is a strong result in exam conditions.' : p100 >= 50 ? 'Solid. The lessons below are where your next marks are.' : 'This is exactly what the test is for: it shows where to look next. Start with the lessons below.';
+  const wrong = test.mcq.map((q, k) => ({ q, k, p: r.picks[k] })).filter((o) => o.p !== o.q.answer);
+  app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${sc.score}/${sc.of}</div><p class="muted">${p100}%</p>
+      <p style="margin-top:8px">Multiple choice <b>${sc.mcq}/${nq}</b>${nw ? ` · written <b>${sc.written}/${test.writtenOf}</b>` : ''}</p>
+      <p style="margin-top:12px">${msg}</p></div>
+    ${sc.revisit.length ? `<div class="card"><h2>Lessons to look at again</h2><ul class="list">${sc.revisit.map((id) => { const m = lessonMeta(id) || { title: id, subject: '' };
+      return `<li><span class="subj ${m.subject}"></span><span class="grow small">${esc(m.title)}</span>${m.ready ? `<a class="btn small ghost" href="#/lesson/${id}">Redo</a>` : ''}</li>`; }).join('')}</ul>
+      ${wrong.length ? '<p class="tiny muted" style="margin-top:8px">The multiple choice questions you missed also come back in your daily review.</p>' : ''}</div>` : ''}
+    ${wrong.length ? `<div class="section"><h2>Multiple choice to learn from</h2><ul class="result-list">${wrong.map((o) => `<li><div class="small muted">Question ${o.k + 1}</div><div class="prose">${o.q.q}</div>
+      <div class="small" style="margin-top:4px">You chose: ${o.q.options[o.p] || '-'}</div><div class="small" style="margin-top:2px"><b>Answer: ${o.q.options[o.q.answer]}</b></div>
+      <div class="small muted" style="margin-top:4px">${o.q.why}</div></li>`).join('')}</ul></div>` : ''}
+    <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
+}
+
 /* ---------------- check-ups ---------------- */
 async function openCheckup(subject) {
   if (!['biology', 'chemistry', 'physics'].includes(subject)) return go('#/today');
@@ -697,6 +879,14 @@ function renderPlan() {
   });
   // breaks sit in the list on their first day, so they appear after that week's lessons
   for (const b of COURSE.breaks || []) rows.push({ brk: b, date: b.from });
+  // each monthly test sits straight after the last lesson it covers
+  const due = testDue();
+  for (const tm of COURSE.tests || []) {
+    const taken = testTaken(tm.id);
+    const date = taken ? taken.date : testDate(tm, S, p);
+    if (date) rows.push({ test: tm, taken, date, due: due && due.id === tm.id });
+  }
+  const rank = (r) => (r.brk ? 2 : r.test ? 1 : 0);
   const weeks = new Map();
   for (const r of rows) {
     const w = weekStart(r.date || t);
@@ -707,9 +897,14 @@ function renderPlan() {
   const thisWeek = weekStart(t);
   let html = '';
   for (const w of keys) {
-    const items = weeks.get(w).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.brk ? 1 : -1));
-    html += `<div class="week ${w === thisWeek ? 'now' : ''}"><h3>${w === thisWeek ? 'This week' : 'Week of ' + fmt(w)}</h3><ul class="list">${items.map(({ l, rec, date, brk }) => {
+    const items = weeks.get(w).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : rank(a) - rank(b)));
+    html += `<div class="week ${w === thisWeek ? 'now' : ''}"><h3>${w === thisWeek ? 'This week' : 'Week of ' + fmt(w)}</h3><ul class="list">${items.map(({ l, rec, date, brk, test, taken, due: isDue }) => {
       if (brk) return `<li class="break-row">${esc(brk.label)}: ${fmt(brk.from)} to ${fmt(brk.to, true)}</li>`;
+      if (test) {
+        const chip = taken ? `<span class="chip ok">✓ ${taken.score}/${taken.of}</span>` : isDue ? '<span class="chip acc">Ready</span>' : '<span class="chip">Test</span>';
+        const inner = `<span class="when">${fmt(date).replace(/ \w+$/, '')}</span><span class="test-mark" aria-hidden="true">✎</span><span class="grow"><b>${esc(test.title)}</b> <span class="small muted">exam format</span></span>${chip}`;
+        return `<li class="test-row">${isDue && test.file ? `<a class="item row grow" style="gap:10px" href="#/test/${test.id}">${inner}</a>` : inner}</li>`;
+      }
       const right = rec && rec.done ? `<span class="chip ok">✓ ${rec.check}/${rec.checkOf}</span>` : !l.ready ? '<span class="chip">Coming soon</span>' : date === t ? '<span class="chip acc">Today</span>' : '';
       const inner = `<span class="when">${date ? fmt(date).replace(/ \w+$/, '') : ''}</span><span class="subj ${l.subject}"></span><span class="grow">${esc(l.title)}${l.ext ? ' <span class="badge ext">Ext</span>' : ''}</span>${right}`;
       return `<li class="${date === t && !(rec && rec.done) ? 'is-today' : ''}">${l.ready ? `<a class="item row grow" style="gap:10px" href="#/lesson/${l.id}">${inner}</a>` : inner}</li>`;
@@ -743,12 +938,33 @@ function progressHTML(st, parent) {
     <div class="card"><h2>Scores</h2>
       <p class="small">Quick checks, last ${sc.n || 0} lessons: <b>${sc.check === null ? '-' : sc.check + '%'}</b></p>
       <p class="small">Exam questions (self-marked): <b>${sc.exam === null ? '-' : sc.exam + '%'}</b></p>
-      <p class="small">Weekly quizzes: ${(st.quizzes || []).length ? (st.quizzes || []).slice(-5).map((q) => `<span class="chip" style="margin:2px 4px 2px 0">${q.score}/${q.of} ${fmt(q.date).replace(/^\w+ /, '')}</span>`).join('') : 'none yet'}</p></div>
+      <p class="small">Weekly quizzes: ${weekQuizzes(st).length ? weekQuizzes(st).slice(-5).map((q) => `<span class="chip" style="margin:2px 4px 2px 0">${q.score}/${q.of} ${fmt(q.date).replace(/^\w+ /, '')}</span>`).join('') : 'none yet'}</p></div>
+    ${testsCard(st, parent, p)}
     <div class="card"><h2>Check-ups</h2>${cu.map(({ k, c }) => `<p class="small"><b>${k[0].toUpperCase() + k.slice(1)}</b>: ${c ? `${c.score}/${c.of} on ${fmt(c.date)}${checkupGaps(c).length ? `<br><span class="muted">To build up: ${esc(checkupGaps(c).join(', '))}</span>` : ''}` : '<span class="muted">not done yet</span>'}</p>`).join('')}</div>
     <div class="card"><h2>Worth another look</h2>${weak.length ? `<ul class="list">${weak.map((w) => `<li><span class="subj ${w.subject}"></span><span class="grow small"><b>${esc(w.title)}</b><br><span class="muted">${esc(w.why)}</span></span>${parent ? '' : `<a class="btn small ghost" href="#/lesson/${w.id}">Redo</a>`}</li>`).join('')}</ul>` : '<p class="small muted">Nothing stands out yet.</p>'}</div>
     <div class="card"><h2>Recent lessons</h2>${sessions.length ? `<ul class="list">${sessions.map((x) => `<li><span class="when">${fmt(x.date).replace(/ \w+$/, '')}</span><span class="grow small">${esc((lessonMeta(x.lesson) || {}).title || x.lesson)}</span>
         <span class="chip">${x.check}/${x.checkOf}</span>${x.examOf ? `<span class="chip">${x.exam}/${x.examOf}</span>` : ''}</li>`).join('')}</ul><p class="tiny muted" style="margin-top:8px">Quick check, then exam question.</p>` : '<p class="small muted">No lessons yet.</p>'}</div>
     ${(st.flags || []).length ? `<div class="card"><h2>Things ${parent ? 'Isla' : 'you'} flagged as confusing</h2><ul class="list">${st.flags.slice(-8).reverse().map((f) => `<li><span class="when">${fmt(f.date).replace(/ \w+$/, '')}</span><span class="grow small"><b>${esc((lessonMeta(f.lesson) || {}).title || f.lesson)}</b>, ${esc(f.where)}<br><span class="muted">${esc(f.note)}</span></span></li>`).join('')}</ul></div>` : ''}`;
+}
+function testsCard(st, parent, p) {
+  if (!(COURSE.tests || []).length) return '';
+  const taken = monthTests(st).slice().reverse(), due = testDue(st), nt = nextTest(st);
+  let next = '';
+  if (due) next = `<p class="small"><b>${esc(due.title)}</b>: ready now.${parent ? '' : due.file ? ` <a href="#/test/${due.id}">Start it</a>` : ' Still being written.'}</p>`;
+  else if (nt) {
+    const d = testDate(nt, st, p), last = lessonMeta(nt.lessons[nt.lessons.length - 1]);
+    next = `<p class="small">Next: <b>${esc(nt.title)}</b>, after ${esc(last ? last.title : 'the last lesson of the month')}${d ? ` (planned for ${fmt(d)})` : ''}.</p>`;
+  }
+  const rows = taken.map((q) => {
+    const good = pct(q.score, q.of) >= 50;
+    const revisit = (q.revisit || []).map((id) => (lessonMeta(id) || {}).title || id);
+    return `<li><div class="row between"><b>${esc(q.title)}</b><span class="chip ${good ? 'ok' : 'warn'}">${q.score}/${q.of} · ${pct(q.score, q.of)}%</span></div>
+      <p class="small muted" style="margin-top:4px">${fmt(q.date)} · multiple choice ${q.mcq}/${q.mcqOf} · written ${q.written}/${q.writtenOf}${q.minutes ? ` · ${q.minutes} min` : ''}</p>
+      ${revisit.length ? `<p class="small" style="margin-top:4px">To look at again: <span class="muted">${esc(revisit.join('; '))}</span></p>` : ''}</li>`;
+  }).join('');
+  return `<div class="card"><h2>Monthly tests</h2>${next}
+    ${rows ? `<ul class="result-list" style="margin-top:6px">${rows}</ul>` : '<p class="small muted">None taken yet.</p>'}
+    <p class="tiny muted" style="margin-top:8px">Real exam format: multiple choice, then written questions marked against the mark scheme by ${parent ? 'Isla' : 'you'}.</p></div>`;
 }
 function renderProgress() {
   app().innerHTML = `<section class="hello"><h1>Progress</h1><p class="sub">${fmt(today())}</p></section>${progressHTML(S, false)}`;
@@ -879,6 +1095,47 @@ document.addEventListener('click', guard((ev) => {
     if (a === 'quiz-next') { RUN.i++; window.scrollTo(0, 0); return renderQuiz(); }
   }
   if (RUN && RUN.kind === 'checkup' && a === 'checkup-answer') { RUN.picks[RUN.i] = Number(el.dataset.k); RUN.i++; window.scrollTo(0, 0); return renderCheckup(); }
+  if (RUN && RUN.kind === 'test' && a.startsWith('test-')) {
+    const test = TESTS[RUN.id];
+    if (!test) return;
+    const keepTexts = () => {
+      const t = RUN.texts[RUN.w] || [];
+      document.querySelectorAll('textarea[data-part]').forEach((ta) => { t[Number(ta.dataset.part)] = ta.value; });
+      RUN.texts[RUN.w] = t;
+    };
+    const keepTicks = () => {
+      const t = [];
+      document.querySelectorAll('input[data-tpart]:checked').forEach((cb) => { const k = Number(cb.dataset.tpart); (t[k] = t[k] || []).push(Number(cb.dataset.point)); });
+      RUN.ticks[RUN.w] = t;
+    };
+    if (a === 'test-start') { RUN.stage = 'mcq'; RUN.i = 0; RUN.started = RUN.started || Date.now(); }
+    else if (a === 'test-pick') { RUN.picks[RUN.i] = Number(el.dataset.k); }
+    else if (a === 'test-mcq') {
+      const d = Number(el.dataset.d);
+      if (d > 0 && RUN.picks[RUN.i] === undefined) return toast('Pick an answer first. A guess is better than a blank.');
+      if (d < 0) RUN.i = Math.max(0, RUN.i - 1);
+      else if (RUN.i + 1 < test.mcq.length) RUN.i++;
+      else { RUN.stage = test.structured.length ? 'written' : 'done'; RUN.w = 0; RUN.revealed = false; }
+      window.scrollTo(0, 0);
+    }
+    else if (a === 'test-back-to-a') { keepTexts(); RUN.stage = 'mcq'; RUN.i = test.mcq.length - 1; window.scrollTo(0, 0); }
+    else if (a === 'test-reveal') {
+      keepTexts();
+      const blank = test.structured[RUN.w].parts.filter((p, k) => !((RUN.texts[RUN.w] || [])[k] || '').trim()).length;
+      if (blank && !el.classList.contains('armed')) {
+        el.classList.add('armed'); el.textContent = `${blank} part${blank === 1 ? '' : 's'} still blank. Tap again to mark anyway`;
+        return;
+      }
+      RUN.revealed = true;
+    }
+    else if (a === 'test-save-written') {
+      keepTicks();
+      if (RUN.w + 1 < test.structured.length) { RUN.w++; RUN.revealed = false; } else RUN.stage = 'done';
+      window.scrollTo(0, 0);
+    }
+    saveTestDraft();
+    return renderTest(test);
+  }
   // settings
   if (a === 'toggle-day') {
     const d = Number(el.dataset.d), set = new Set(S.profile.days);
@@ -903,8 +1160,21 @@ document.addEventListener('click', guard((ev) => {
     save(); toast('Progress wiped.'); return go('#/today');
   }
 }));
+// a monthly test keeps every keystroke and tick, so a phone that sleeps or closes the app loses nothing
+let draftTimer = null;
+document.addEventListener('input', (ev) => {
+  const el = ev.target;
+  if (!RUN || RUN.kind !== 'test' || !el.matches('textarea[data-part]')) return;
+  (RUN.texts[RUN.w] = RUN.texts[RUN.w] || [])[Number(el.dataset.part)] = el.value;
+  clearTimeout(draftTimer); draftTimer = setTimeout(saveTestDraft, 400);
+});
 document.addEventListener('change', guard((ev) => {
   const el = ev.target;
+  if (RUN && RUN.kind === 'test' && el.matches('input[data-tpart]')) {
+    const t = [];
+    document.querySelectorAll('input[data-tpart]:checked').forEach((cb) => { const k = Number(cb.dataset.tpart); (t[k] = t[k] || []).push(Number(cb.dataset.point)); });
+    RUN.ticks[RUN.w] = t; saveTestDraft(); return;
+  }
   if (el.dataset.actionChange === 'name') { S.profile.name = el.value.trim().slice(0, 40) || 'Isla'; save(); toast('Saved.'); }
   if (el.dataset.actionChange === 'start' && el.value) { S.profile.start = el.value; save(); toast('Plan start date saved.'); }
 }));
