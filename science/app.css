@@ -202,7 +202,7 @@ label.lab { display: block; font-weight: 700; margin-top: 12px; }
 .result-list li:first-child { border-top: 0; }
 
 /* ---------- diagrams ---------- */
-figure.dg { margin: 1rem 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+figure.dg { margin: 1rem 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow-x: auto; -webkit-overflow-scrolling: touch; }
 figure.dg svg { display: block; width: 100%; height: auto; max-height: 420px; }
 figure.dg figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; text-align: center; }
 .dg .ln { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
