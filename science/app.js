@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261127-102100';
+const VERSION = '20261130-100721';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -157,15 +157,83 @@ function projection(st = S) {
   const finish = remaining.length ? dates[remaining[remaining.length - 1].id] : (doneIds(st).length ? today() : null);
   return { dates, finish };
 }
-function streak(st = S) {
-  let d = today(), n = 0, guard = 0;
-  const start = st.profile.start || COURSE.start;
-  if (isStudyDay(d, st) && !lessonDoneOn(d, st)) d = addDays(d, -1);
-  while (d >= start && guard++ < 500) {
-    if (isStudyDay(d, st)) { if (lessonDoneOn(d, st)) n++; else break; }
-    d = addDays(d, -1);
+/* ---------------- streak ----------------
+   A day counts when Isla does a new lesson or a monthly test. When no new lesson is waiting for her (the next
+   one is still being written, or the course is finished), her review or weekly quiz counts instead.
+   Weekends, days off, breaks and days before the plan starts never break the run, and a session on one of them
+   adds a bonus day. Worked out from her history each time, so it is the same on every device. */
+const STREAK_MILESTONES = { 5: 'The habit is forming.', 10: 'Double figures.', 15: '', 20: 'This is a real habit now.', 25: '', 30: '', 40: '', 50: 'That is serious consistency.', 60: '', 75: '', 100: 'One hundred. That is how exams get won.', 125: '', 150: '' };
+const STREAK_RULES = 'A day counts when you do a new lesson or a monthly test. Weekends, days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
+const plannedDay = (d, st = S) => d >= (st.profile.start || COURSE.start) && isStudyDay(d, st);
+const lessonWaiting = (st = S) => { const n = nextLesson(st); return !!(n && n.ready); };
+function streakDays(st = S) {
+  const days = new Set();
+  for (const x of st.sessions || []) if (x.kind === 'lesson' || (x.kind === 'review' && x.noLesson)) days.add(x.date);
+  for (const q of st.quizzes || []) if (q.kind === 'month' || q.noLesson) days.add(q.date);
+  return days;
+}
+function streakInfo(st = S) {
+  const t = today(), days = streakDays(st), first = [...days].sort()[0];
+  let now = 0, best = 0;
+  if (first) {
+    for (let d = first, g = 0; d <= t && g < 4000; d = addDays(d, 1), g++) {
+      if (days.has(d)) { now++; if (now > best) best = now; }
+      else if (d < t && plannedDay(d, st)) now = 0; // a missed study day ends the run; today is not over yet
+    }
   }
-  return n;
+  return { now, best, days, today: days.has(t), todayPlanned: plannedDay(t, st) };
+}
+const streak = (st = S) => streakInfo(st).now;
+const nextMilestone = (n) => Object.keys(STREAK_MILESTONES).map(Number).find((m) => m > n);
+function recentDaysOff(st = S) {
+  const t = today(), from = addDays(t, -27);
+  return (st.profile.daysOff || []).filter((d) => d >= from && d <= t && st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d)).sort();
+}
+const flame = (n) => `<svg class="flame${n ? '' : ' cold'}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 1.5C12.8 4.6 15.6 6.6 17.3 9.3c1.8 2.8 2.1 6.6.1 9.4-1.9 2.8-5.7 3.9-8.8 2.6C5.4 20 3.6 16.4 4.5 13c.5-2 1.9-3.6 3.3-5 .1 1.6.8 3 2 3.7C9.5 8 10.4 4.4 12 1.5z"/><path class="i" d="M12.3 11.2c1.3 1.5 2.9 3 2.8 5.2-.1 2.2-1.9 3.8-3.9 3.6-2-.2-3.3-2.2-2.8-4.1.3-1.1 1.1-2 1.8-2.8.2.8.7 1.5 1.4 1.8-.4-1.3-.1-2.6.7-3.7z"/></svg>`;
+const DAY_WORDS = { done: 'done', off: 'day off', rest: 'no session planned', todo: 'to do today', missed: 'missed', plan: 'planned' };
+function dayState(d, st, info, t) {
+  if (info.days.has(d)) return 'done';
+  if ((st.profile.daysOff || []).includes(d) && st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
+  if (!plannedDay(d, st)) return 'rest';
+  if (d === t) return 'todo';
+  return d < t ? 'missed' : 'plan';
+}
+function streakWeeks(st, info, weeks) {
+  // Monday-to-Sunday rows ending with this week; each circle is a date
+  const t = today(), first = addDays(weekStart(t), -7 * (weeks - 1)), col = (parseISO(t).getDay() + 6) % 7;
+  let html = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x, i) => `<span class="dl${i === col ? ' now' : ''}">${x}</span>`).join('');
+  for (let i = 0; i < weeks * 7; i++) {
+    const d = addDays(first, i), s = dayState(d, st, info, t);
+    html += `<span class="sd ${s}${d === t ? ' is-today' : ''}" title="${fmt(d)}: ${DAY_WORDS[s]}">${parseISO(d).getDate()}</span>`;
+  }
+  return `<div class="wk">${html}</div>`;
+}
+function streakMessage(info, st = S) {
+  const s = status(st), what = lessonWaiting(st) ? 'lesson' : 'review', nx = nextMilestone(info.now);
+  if (info.today) return info.now === 1 ? 'Day one done. Your next study day makes it two.' : `Today counts.${nx ? ` ${nx - info.now} more to reach ${nx}.` : ''}`;
+  if (s.before && !info.now) return `Your plan starts ${fmt(st.profile.start || COURSE.start)}. A lesson before then starts your streak early.`;
+  if (info.todayPlanned) return info.now ? `Do today's ${what} to make it ${info.now + 1}.` : info.best ? `Start a new run today. Your best is ${info.best}.` : `Do today's ${what} to start your streak.`;
+  return info.now ? `No session planned today, so your streak is safe. A ${what} today adds a bonus day.` : `No session planned today. A ${what} today starts your streak.`;
+}
+function streakCard(st = S) {
+  const info = streakInfo(st);
+  const best = info.now > 1 && info.now === info.best ? '<span class="chip acc">Best yet</span>' : info.best ? `<span class="small muted">Best ${info.best}</span>` : '';
+  return `<div class="card streak">
+      <div class="streak-head"><div class="streak-num">${flame(info.now)}<b>${info.now}</b><span>day streak</span></div>${best}</div>
+      ${streakWeeks(st, info, 1)}
+      <p class="small" style="margin-top:10px">${streakMessage(info, st)}</p>
+      <details class="how"><summary class="link dim tiny">How the streak works</summary><p class="tiny muted">${STREAK_RULES}</p></details>
+    </div>`;
+}
+function streakNote(before) {
+  // shown on a Done screen when that session is the one that made today count
+  if (!before) return '';
+  const info = streakInfo();
+  if (!info.today || before.today) return '';
+  const newBest = info.now > 1 && info.now === info.best && info.best > before.best;
+  const ms = STREAK_MILESTONES[info.now];
+  return `<div class="streak-done">${flame(info.now)}<span><b>${info.now}-day streak</b>${newBest ? ' · your best yet' : ''}</span></div>
+    ${ms !== undefined ? `<div class="callout remember" style="text-align:left"><b>${info.now} study days in a row.</b> ${ms}</div>` : ''}`;
 }
 function weekCount(st = S) {
   const ws = weekStart(today());
@@ -332,6 +400,7 @@ function checkupGaps(c) {
 }
 function buildSummary(st) {
   const s = status(st), sc = scoreStats(st), p = projection(st), wk = weekCount(st), subj = bySubject(st);
+  const si = streakInfo(st), offs = recentDaysOff(st);
   const last = (st.sessions || []).filter((x) => x.kind === 'lesson').slice(-1)[0];
   const onPlan = s.before ? `Starts ${fmt(st.profile.start || COURSE.start, true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} lessons ahead` : `${-s.diff} lessons behind`;
   const quiz = weekQuizzes(st).slice(-1)[0];
@@ -341,7 +410,9 @@ function buildSummary(st) {
     ['Lessons done', `${s.done} of ${COURSE.lessons.length}`],
     ['Against the plan', onPlan],
     ['Today', s.todayDone ? 'Done' : s.todayStudy ? 'Not done yet' : 'No session planned'],
-    ['Streak (study days in a row)', String(streak(st))],
+    ['Streak (study days in a row)', String(si.now)],
+    ['Best streak', String(si.best)],
+    ['Days off, last 4 weeks', offs.length ? `${offs.length} (${offs.map((d) => fmt(d)).join(', ')})` : 'None'],
     ['This week', `${wk.done} of ${wk.planned} sessions`],
     ['Finish date at this pace', p.finish ? `${fmt(p.finish, true)} (target ${fmt(COURSE.target, true)})` : '-'],
     ['Quick-check score, last 10 lessons', sc.check === null ? '-' : `${sc.check}%`],
@@ -402,8 +473,13 @@ const go = (hash) => { if (location.hash === hash) route(); else location.hash =
 
 /* ---------------- Today ---------------- */
 function renderToday() {
-  const s = status(), next = nextLesson(), t = today(), br = breakOn(t);
-  const due = dueCount();
+  const t = today(), due = dueCount();
+  // a study day with nothing to do (no new lesson written yet and no review due) still counts, so the streak never breaks for that
+  const si0 = streakInfo();
+  if (!si0.today && si0.todayPlanned && !lessonWaiting() && !due) {
+    S.sessions.push({ id: uid(), t: Date.now(), date: t, kind: 'review', noLesson: true, score: 0, of: 0, auto: true }); save();
+  }
+  const s = status(), next = nextLesson(), br = breakOn(t);
   const cu = ['biology', 'chemistry', 'physics'];
   const cuDone = cu.filter((k) => S.checkups[k]);
   let main = '';
@@ -411,7 +487,9 @@ function renderToday() {
     main = `<div class="card feature"><h2>Every lesson is done</h2><p>That is the whole course. From here it is review and past papers. Keep the daily review going.</p>
       ${due ? `<div class="row" style="margin-top:14px"><a class="btn" href="#/review">Review ${due} questions</a></div>` : ''}</div>`;
   } else if (!next.ready) {
-    main = `<div class="card"><h2>Next lesson coming soon</h2><p class="muted">${esc(next.id)} ${esc(next.title)} is still being written. Keep your review going in the meantime.</p></div>`;
+    main = `<div class="card"><h2>Next lesson coming soon</h2><p class="muted">${esc(next.id)} ${esc(next.title)} is still being written. Keep your review going in the meantime.</p>
+      ${due ? `<div class="row" style="margin-top:12px"><a class="btn small" href="#/review">Review ${Math.min(due, REVIEW_LIMIT)} questions</a></div>
+        <p class="tiny muted" style="margin-top:8px">Until it arrives, your review counts for your streak.</p>` : ''}</div>`;
   } else if (s.todayDone) {
     main = `<div class="card feature"><h2>Done for today ✓</h2><p>Nice work. Your next lesson is <b>${esc(next.title)}</b>.</p>
       <div class="row" style="margin-top:14px"><a class="btn ghost small" href="#/lesson/${next.id}">Get ahead: do it now</a>
@@ -459,15 +537,15 @@ function renderToday() {
   const quizCard = !tdue && sinceQuiz.length >= 5 ? `<div class="card"><h2>Weekly quiz ready</h2>
       <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons and a few older ones. About 8 minutes.</p>
       <a class="btn soft small" style="margin-top:12px" href="#/quiz">Start the quiz</a></div>` : '';
-  const extraReview = s.todayDone && due ? '' : '';
-  const p = projection();
+  const p = projection(), wk = weekCount();
   app().innerHTML = `
     <section class="hello"><h1>Kia ora, ${esc(S.profile.name || 'Isla')}</h1>
       <p class="sub">${fmt(t)} ${statusChip()}</p></section>
-    ${main}${checkCard}${testCard}${quizCard}${extraReview}
+    ${streakCard()}
+    ${main}${checkCard}${testCard}${quizCard}
     <div class="kpis section">
       <div class="kpi"><b>${s.done}</b><span>of ${COURSE.lessons.length} lessons</span></div>
-      <div class="kpi"><b>${streak()}</b><span>day streak</span></div>
+      <div class="kpi"><b>${wk.done}${wk.planned ? '/' + wk.planned : ''}</b><span>this week</span></div>
       <div class="kpi"><b>${p.finish ? fmt(p.finish).replace(/^\w+ /, '') : '-'}</b><span>finish at this pace</span></div>
     </div>`;
 }
@@ -510,7 +588,20 @@ function runHead(lesson, stepName) {
     <h1>${esc(lesson.title)}</h1>
     <div class="dots">${STEPS.map((_, i) => `<i class="${i < RUN.step ? 'done' : i === RUN.step ? 'on' : ''}"></i>`).join('')}</div>
   </div>
-  <div class="step-label">${esc(stepName)}${RUN.repeat && RUN.step < 6 ? ' · practice run, your scores stay as they were' : ''}</div>`;
+  ${RUN.step <= 2 ? `<div class="levels" role="group" aria-label="Explanation level">${STEPS.slice(0, 3).map((n, i) => `<button type="button" class="${i === RUN.step ? 'on' : ''}" aria-pressed="${i === RUN.step}" data-action="level" data-l="${i}">${n}</button>`).join('')}</div>
+    ${RUN.repeat ? '<p class="tiny muted" style="margin:-6px 0 12px">Practice run, your scores stay as they were.</p>' : ''}`
+  : `<div class="step-label">${esc(stepName)}${RUN.repeat && RUN.step < 6 ? ' · practice run, your scores stay as they were' : ''}</div>`}`;
+}
+function explainSimply(id, link) {
+  // the lesson's Plain English layer, folded away under a wrong answer, so being unsure always has a way back to basics
+  const l = LESSONS[id];
+  if (!l || !l.layers || !l.layers.simple) return '';
+  return `<details class="explain"><summary>Explain it simply</summary><div class="prose">${l.layers.simple}</div>
+    <p class="tiny muted" style="margin-top:8px">From <b>${esc(l.title)}</b>.${link ? ` <a href="#/lesson/${l.id}">Open the whole lesson</a>` : ''}</p></details>`;
+}
+function firstPerLesson(rows, idOf) {
+  const seen = new Set();
+  return rows.map((r) => { const id = idOf(r); const first = !seen.has(id); seen.add(id); return first; });
 }
 function flagBox(where) {
   return `<details class="flag-box"><summary class="link dim small">Something here doesn't make sense</summary>
@@ -566,13 +657,14 @@ function renderLesson(lesson) {
 function renderDone(lesson) {
   const right = lesson.check.filter((q, i) => RUN.answers[i] === q.answer).length;
   const ex = RUN.examScores.reduce((a, b) => a + b, 0), exOf = lesson.examQs.reduce((a, q) => a + q.max, 0);
-  if (!RUN.saved) finishLesson(lesson, right, ex, exOf);
+  if (!RUN.saved) { RUN.streakBefore = streakInfo(); finishLesson(lesson, right, ex, exOf); }
   const next = nextLesson();
   const msg = right === 5 ? 'Five out of five. Excellent.' : right >= 4 ? 'Strong work.' : right >= 3 ? 'Good. The ones you missed will come back in your reviews.' : 'That one was hard. The questions you missed come back tomorrow, which is exactly how it sticks.';
   return `<div class="card feature" style="text-align:center">
       <div class="big-score">${right}/5</div><p class="muted">quick check</p>
       <p style="margin-top:8px"><b>${ex}/${exOf}</b> on the exam question${lesson.examQs.length > 1 ? 's' : ''}${RUN.review ? ` · review ${RUN.review.score}/${RUN.review.of}` : ''}</p>
       <p style="margin-top:12px">${RUN.repeat ? 'Practice run done. Your saved scores have not changed.' : msg}</p>
+      ${streakNote(RUN.streakBefore)}
     </div>
     ${bookPractice(lesson.id)}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>
@@ -606,6 +698,8 @@ async function buildReviewQueue(keys) {
       try {
         const test = await getTest(id.slice(1)), q = test.mcq[n];
         if (!q) continue;
+        const lm = lessonMeta(q.lesson);
+        if (lm && lm.ready) await getLesson(q.lesson).catch(() => null); // for "Explain it simply"
         const order = shuffle([0, 1, 2, 3]);
         out.push({ key, type: 'q', lesson: q.lesson, from: test.title, q: q.q, options: order.map((k) => q.options[k]), answer: order.indexOf(q.answer), why: q.why });
       } catch (e) { /* offline and not saved yet: it comes back next time */ }
@@ -638,12 +732,18 @@ function renderReview() {
     <h1>Quick review</h1><div class="dots">${r.queue.map((_, i) => `<i class="${i < r.i ? 'done' : i === r.i ? 'on' : ''}"></i>`).join('')}</div></div>`;
   if (!item) {
     const msg = r.of ? `${r.score} of ${r.of} remembered.` : 'Review done.';
+    if (!r.then && !r.saved && r.of) {
+      // a review on its own is saved as a session; it counts for the streak when no new lesson is waiting
+      r.saved = true; r.streakBefore = streakInfo();
+      S.sessions.push({ id: uid(), t: Date.now(), date: today(), kind: 'review', score: r.score, of: r.of, noLesson: !lessonWaiting() });
+      save();
+    }
     if (r.then) {
       app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${r.score}/${r.of}</div><p class="muted">${msg}</p>
         <p style="margin-top:10px">Now for today's new lesson.</p></div>
         <div class="step-nav"><button class="btn" data-action="review-continue">Start the lesson →</button></div>`;
     } else {
-      app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${r.score}/${r.of}</div><p class="muted">${msg}</p></div>
+      app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${r.score}/${r.of}</div><p class="muted">${msg}</p>${streakNote(r.streakBefore)}</div>
         <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
     }
     return;
@@ -658,12 +758,14 @@ function renderReview() {
         return `<button class="opt ${cls}" data-action="review-answer" data-k="${k}" ${a !== undefined ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
       }).join('')}</div>
       ${a !== undefined ? `<div class="why"><b class="${a === item.answer ? 'ok' : 'bad'}">${a === item.answer ? 'Right.' : 'Not quite.'}</b> ${item.why}</div>
+        ${a !== item.answer ? explainSimply(item.lesson, true) : ''}
         <div class="step-nav"><button class="btn" data-action="review-next">Next →</button></div>` : ''}`;
   } else {
     app().innerHTML = head + `<div class="q-count">Item ${r.i + 1} of ${r.queue.length}</div>${from}
       <div class="card flip"><div class="front">${item.front}</div>${item.shown ? `<div class="back">${item.back}</div>` : ''}</div>
       ${item.shown ? `<p class="small muted" style="margin-top:12px;text-align:center">Did you remember it?</p>
-        <div class="step-nav"><button class="btn ghost" data-action="card-grade" data-ok="0">Not yet</button><button class="btn" data-action="card-grade" data-ok="1">Got it</button></div>`
+        <div class="step-nav"><button class="btn ghost" data-action="card-grade" data-ok="0">Not yet</button><button class="btn" data-action="card-grade" data-ok="1">Got it</button></div>
+        ${explainSimply(item.lesson, true)}`
       : `<div class="step-nav"><button class="btn" data-action="card-show">Show the answer</button></div>`}`;
   }
 }
@@ -698,16 +800,18 @@ function renderQuiz() {
   if (!q) {
     const score = r.qs.filter((x, i) => r.picks[i] === x.answer).length;
     if (!r.saved) {
-      r.saved = true;
-      S.quizzes.push({ id: uid(), t: Date.now(), date: today(), kind: 'week', score, of: r.qs.length, lessons: r.lessons });
+      r.saved = true; r.streakBefore = streakInfo();
+      S.quizzes.push({ id: uid(), t: Date.now(), date: today(), kind: 'week', score, of: r.qs.length, lessons: r.lessons, noLesson: !lessonWaiting() });
       r.qs.forEach((x, i) => { if (r.picks[i] !== x.answer) scheduleItem(x.key, false); });
       save();
     }
     const wrong = r.qs.map((x, i) => ({ x, p: r.picks[i] })).filter((o) => o.p !== o.x.answer);
+    const firstW = firstPerLesson(wrong, (o) => o.x.lesson);
     app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${score}/${r.qs.length}</div>
-      <p class="muted">${score >= 8 ? 'Excellent. That is real learning.' : score >= 6 ? 'Solid. The misses are now in your review.' : 'The ones you missed come back in your reviews from tomorrow.'}</p></div>
-      ${wrong.length ? `<div class="section"><h2>Worth another look</h2><ul class="result-list">${wrong.map((o) => `<li><div><b>${o.x.q}</b></div>
-        <div class="small" style="margin-top:4px">Answer: ${o.x.options[o.x.answer]}</div><div class="small muted" style="margin-top:4px">${o.x.why}</div></li>`).join('')}</ul></div>` : ''}
+      <p class="muted">${score >= 8 ? 'Excellent. That is real learning.' : score >= 6 ? 'Solid. The misses are now in your review.' : 'The ones you missed come back in your reviews from tomorrow.'}</p>${streakNote(r.streakBefore)}</div>
+      ${wrong.length ? `<div class="section"><h2>Worth another look</h2><ul class="result-list">${wrong.map((o, k) => `<li><div><b>${o.x.q}</b></div>
+        <div class="small" style="margin-top:4px">Answer: ${o.x.options[o.x.answer]}</div><div class="small muted" style="margin-top:4px">${o.x.why}</div>
+        ${firstW[k] ? explainSimply(o.x.lesson, true) : ''}</li>`).join('')}</ul></div>` : ''}
       <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
     return;
   }
@@ -718,6 +822,7 @@ function renderQuiz() {
       return `<button class="opt ${cls}" data-action="quiz-answer" data-k="${k}" ${a !== undefined ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
     }).join('')}</div>
     ${a !== undefined ? `<div class="why"><b class="${a === q.answer ? 'ok' : 'bad'}">${a === q.answer ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>
+      ${a !== q.answer ? explainSimply(q.lesson, false) : ''}
       <div class="step-nav"><button class="btn" data-action="quiz-next">Next →</button></div>` : ''}`;
 }
 
@@ -728,6 +833,8 @@ async function openTest(id) {
   const meta = testMeta(id);
   if (!meta || !meta.file) { toast('That test is not ready yet.'); return go('#/today'); }
   const test = await getTest(id);
+  // the lessons it covers, so the results can offer "Explain it simply" (offline is fine: they are just left out)
+  await Promise.all([...new Set(test.mcq.map((q) => q.lesson))].filter((l) => (lessonMeta(l) || {}).ready).map((l) => getLesson(l).catch(() => null)));
   if (!RUN || RUN.kind !== 'test' || RUN.id !== id) {
     const d = testDraft();
     RUN = d && d.id === id && !testTaken(id) ? Object.assign({ kind: 'test' }, d)
@@ -808,7 +915,7 @@ function renderTest(test) {
   // done: save once, then show the result
   const sc = testScores(test, r);
   if (!r.saved && !taken) {
-    r.saved = true;
+    r.saved = true; r.streakBefore = streakInfo();
     const minutes = r.started ? Math.max(1, Math.min(180, Math.round((Date.now() - r.started) / 60000))) : null;
     S.quizzes.push({ id: uid(), t: Date.now(), date: today(), kind: 'month', test: test.id, title: test.title, score: sc.score, of: sc.of,
       mcq: sc.mcq, mcqOf: nq, written: sc.written, writtenOf: test.writtenOf, minutes, revisit: sc.revisit, auto: !!test.auto,
@@ -820,15 +927,16 @@ function renderTest(test) {
   const p100 = pct(sc.score, sc.of);
   const msg = p100 >= 70 ? 'That is a strong result in exam conditions.' : p100 >= 50 ? 'Solid. The lessons below are where your next marks are.' : 'This is exactly what the test is for: it shows where to look next. Start with the lessons below.';
   const wrong = test.mcq.map((q, k) => ({ q, k, p: r.picks[k] })).filter((o) => o.p !== o.q.answer);
+  const firstW = firstPerLesson(wrong, (o) => o.q.lesson);
   app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${sc.score}/${sc.of}</div><p class="muted">${p100}%</p>
       <p style="margin-top:8px">Multiple choice <b>${sc.mcq}/${nq}</b>${nw ? ` · written <b>${sc.written}/${test.writtenOf}</b>` : ''}</p>
-      <p style="margin-top:12px">${msg}</p></div>
+      <p style="margin-top:12px">${msg}</p>${streakNote(r.streakBefore)}</div>
     ${sc.revisit.length ? `<div class="card"><h2>Lessons to look at again</h2><ul class="list">${sc.revisit.map((id) => { const m = lessonMeta(id) || { title: id, subject: '' };
       return `<li><span class="subj ${m.subject}"></span><span class="grow small">${esc(m.title)}</span>${m.ready ? `<a class="btn small ghost" href="#/lesson/${id}">Redo</a>` : ''}</li>`; }).join('')}</ul>
       ${wrong.length ? '<p class="tiny muted" style="margin-top:8px">The multiple choice questions you missed also come back in your daily review.</p>' : ''}</div>` : ''}
-    ${wrong.length ? `<div class="section"><h2>Multiple choice to learn from</h2><ul class="result-list">${wrong.map((o) => `<li><div class="small muted">Question ${o.k + 1}</div><div class="prose">${o.q.q}</div>
+    ${wrong.length ? `<div class="section"><h2>Multiple choice to learn from</h2><ul class="result-list">${wrong.map((o, j) => `<li><div class="small muted">Question ${o.k + 1}</div><div class="prose">${o.q.q}</div>
       <div class="small" style="margin-top:4px">You chose: ${o.q.options[o.p] || '-'}</div><div class="small" style="margin-top:2px"><b>Answer: ${o.q.options[o.q.answer]}</b></div>
-      <div class="small muted" style="margin-top:4px">${o.q.why}</div></li>`).join('')}</ul></div>` : ''}
+      <div class="small muted" style="margin-top:4px">${o.q.why}</div>${firstW[j] ? explainSimply(o.q.lesson, true) : ''}</li>`).join('')}</ul></div>` : ''}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
 }
 
@@ -929,7 +1037,8 @@ function progressHTML(st, parent) {
       <div class="kpi"><b>${wk.done}${wk.planned ? '/' + wk.planned : ''}</b><span>this week</span></div>
       <div class="kpi"><b>${streak(st)}</b><span>day streak</span></div>
     </div>
-    <div class="card" style="margin-top:14px"><div class="row between"><h2>Against the plan</h2>${chip}</div>
+    ${studyDaysCard(st, parent)}
+    <div class="card"><div class="row between"><h2>Against the plan</h2>${chip}</div>
       <p class="small">${p.finish ? `Finishing new lessons at this pace: <b>${fmt(p.finish, true)}</b> (target ${fmt(COURSE.target, true)}).` : 'All lessons done.'}</p></div>
     <div class="card"><h2>Subjects</h2>${['Biology', 'Chemistry', 'Physics'].map((k) => `<div class="subject-row"><span class="small"><span class="subj ${k}"></span> ${k}</span>
         <div class="bar ${k}"><i style="width:${Math.round((100 * subj[k].done) / Math.max(1, subj[k].total))}%"></i></div>
@@ -945,6 +1054,20 @@ function progressHTML(st, parent) {
     <div class="card"><h2>Recent lessons</h2>${sessions.length ? `<ul class="list">${sessions.map((x) => `<li><span class="when">${fmt(x.date).replace(/ \w+$/, '')}</span><span class="grow small">${esc((lessonMeta(x.lesson) || {}).title || x.lesson)}</span>
         <span class="chip">${x.check}/${x.checkOf}</span>${x.examOf ? `<span class="chip">${x.exam}/${x.examOf}</span>` : ''}</li>`).join('')}</ul><p class="tiny muted" style="margin-top:8px">Quick check, then exam question.</p>` : '<p class="small muted">No lessons yet.</p>'}</div>
     ${(st.flags || []).length ? `<div class="card"><h2>Things ${parent ? 'Isla' : 'you'} flagged as confusing</h2><ul class="list">${st.flags.slice(-8).reverse().map((f) => `<li><span class="when">${fmt(f.date).replace(/ \w+$/, '')}</span><span class="grow small"><b>${esc((lessonMeta(f.lesson) || {}).title || f.lesson)}</b>, ${esc(f.where)}<br><span class="muted">${esc(f.note)}</span></span></li>`).join('')}</ul></div>` : ''}`;
+}
+function studyDaysCard(st, parent) {
+  // the last four weeks as a calendar: shows the pattern behind the streak, including every day off
+  const info = streakInfo(st), t = today(), who = parent ? (st.profile.name || 'Isla') : 'you';
+  const from = [st.profile.start || COURSE.start, [...info.days].sort()[0]].filter(Boolean).sort()[0];
+  const weeks = Math.min(4, Math.max(1, Math.round((parseISO(weekStart(t)) - parseISO(weekStart(from))) / 604800000) + 1));
+  const offs = recentDaysOff(st);
+  return `<div class="card streak" style="margin-top:14px">
+      <div class="streak-head"><h2>Study days</h2><span class="small muted">${info.best ? `Best streak ${info.best}` : ''}</span></div>
+      ${streakWeeks(st, info, weeks)}
+      <p class="legend tiny muted"><span><i class="sd done"></i>done</span><span><i class="sd missed"></i>missed</span><span><i class="sd off"></i>day off</span><span><i class="sd rest"></i>nothing planned</span></p>
+      <p class="small" style="margin-top:10px">Days off in the last 4 weeks: <b>${offs.length}</b>${offs.length ? ` (${offs.map((d) => fmt(d)).join(', ')})` : ''}.</p>
+      ${parent ? `<p class="tiny muted" style="margin-top:6px">${esc(who)} marks a day off herself for ski days, races and trips. It moves the plan and does not break the streak.</p>` : ''}
+    </div>`;
 }
 function testsCard(st, parent, p) {
   if (!(COURSE.tests || []).length) return '';
@@ -1043,7 +1166,7 @@ document.addEventListener('click', guard((ev) => {
   if (a === 'day-off') {
     const t = today();
     S.profile.daysOff = (S.profile.daysOff || []).concat(t); save(); renderToday();
-    return toast('Marked today as a day off. The plan has moved.', { label: 'Undo', fn: () => { S.profile.daysOff = S.profile.daysOff.filter((d) => d !== t); save(); renderToday(); } });
+    return toast('Marked today as a day off. The plan has moved and your streak is safe.', { label: 'Undo', fn: () => { S.profile.daysOff = S.profile.daysOff.filter((d) => d !== t); save(); renderToday(); } });
   }
   if (a === 'sync-now') {
     if (MODE === 'parent') return parentFetch(true);
@@ -1062,6 +1185,7 @@ document.addEventListener('click', guard((ev) => {
   // lesson steps
   if (RUN && RUN.kind === 'lesson') {
     const lesson = LESSONS[RUN.id];
+    if (a === 'level') { RUN.step = Number(el.dataset.l); window.scrollTo(0, 0); return renderLesson(lesson); }
     if (a === 'step') {
       const d = Number(el.dataset.d);
       if (RUN.step === 5 && d < 0) { RUN.step = 3; RUN.q = 0; }

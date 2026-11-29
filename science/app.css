@@ -212,6 +212,51 @@ label.lab { display: block; font-weight: 700; margin-top: 12px; }
 .result-list li { margin: 0; padding: 12px 0; border-top: 1px solid var(--line); }
 .result-list li:first-child { border-top: 0; }
 
+/* ---------- three explanation levels ---------- */
+.levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; margin-bottom: 14px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 13px; }
+.levels button { min-height: 40px; padding: 6px 4px; border: 0; border-radius: 10px; background: none; color: var(--dim); font-size: .86rem; font-weight: 700; line-height: 1.2; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.levels button.on { background: var(--accent); color: var(--accent-ink); }
+.explain { margin-top: 12px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--panel); text-align: left; }
+.explain summary { padding: 10px 14px; font-weight: 700; color: var(--accent); cursor: pointer; list-style: none; }
+.explain summary::-webkit-details-marker { display: none; }
+.explain summary::before { content: "+ "; }
+.explain[open] summary::before { content: "− "; }
+.explain > .prose, .explain > p { padding: 0 14px; }
+.explain > p:last-child { padding-bottom: 12px; }
+
+/* ---------- streak ---------- */
+.streak-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.card .streak-head h2 { margin: 0; }
+.streak-num { display: flex; align-items: center; gap: 8px; }
+.streak-num b { font-size: 1.6rem; line-height: 1; }
+.streak-num span { color: var(--dim); font-weight: 700; }
+.flame { width: 28px; height: 28px; flex: none; }
+.flame .o { fill: var(--accent); }
+.flame .i { fill: #ffc35a; }
+.flame.cold .o { fill: var(--line); }
+.flame.cold .i { fill: var(--panel-2); }
+.wk { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 6px; justify-items: center; margin-top: 12px; }
+.wk .dl { font-size: .72rem; font-weight: 800; color: var(--dim); }
+.wk .dl.now { color: var(--accent); }
+.wk .sd { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: .78rem; font-weight: 700; }
+.sd { border-radius: 50%; border: 2px solid transparent; color: var(--dim); }
+.sd.done { background: var(--accent); color: var(--accent-ink); }
+.sd.todo { border-color: var(--accent); color: var(--ink); }
+.sd.missed { border-color: color-mix(in srgb, var(--bad) 60%, transparent); color: var(--bad); }
+.sd.plan { border-color: var(--line); color: var(--ink); }
+.sd.off { border: 2px dashed var(--dim); }
+.sd.rest { color: color-mix(in srgb, var(--dim) 55%, transparent); }
+.wk .sd.is-today { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .sd { display: inline-block; width: 13px; height: 13px; }
+.legend .sd.rest { background: var(--line); }
+details.how { margin-top: 4px; }
+details.how summary { display: inline-block; list-style: none; cursor: pointer; }
+details.how summary::-webkit-details-marker { display: none; }
+details.how p { margin-top: 4px; }
+.streak-done { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; }
+
 /* ---------- diagrams ---------- */
 figure.dg { margin: 1rem 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow-x: auto; -webkit-overflow-scrolling: touch; }
 figure.dg svg { display: block; width: 100%; height: auto; max-height: 420px; }
