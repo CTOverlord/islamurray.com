@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261204-104927';
+const VERSION = '20261204-110322';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -1087,6 +1087,30 @@ function bookLine(meta) { // the matching sections of Isla's textbook, so she ca
   if (!b.length) return '';
   return `<p class="tiny muted book-line">In your textbook: ${b.map((x) => `${esc(x.sec)} ${esc(x.title)} (page ${x.page})`).join('; ')}</p>`;
 }
+// The book's six units each end with "Past paper questions for Unit N". Once her lessons cover a unit, the app points
+// her to that page. Only the page number is in the app, never the questions. A catch-up lesson the placement check
+// took out of her plan does not count.
+function bookUnits(st = S) {
+  return (COURSE.bookUnits || []).map((u) => {
+    const ls = u.lessons.map(lessonMeta).filter((l) => l && inPlan(l, st));
+    return Object.assign({}, u, { total: ls.length, done: ls.filter((l) => st.lessons[l.id]).length });
+  });
+}
+function unitDoneCards(lesson) { // on the Done screen of the lesson that finishes a unit
+  if (RUN && RUN.repeat) return '';
+  return bookUnits().filter((u) => u.lessons.includes(lesson.id) && u.total && u.done === u.total).map((u) => `<div class="card">
+      <h2>Textbook Unit ${u.n}: covered</h2>
+      <p class="small">You have now done every lesson that matches Unit ${u.n} of your textbook (chapters ${esc(u.chapters)}). The book's <b>Past paper questions for Unit ${u.n}</b> start on <b>page ${u.page}</b>. Try them on paper when you have time: they come from real exams.</p>
+      <p class="small muted" style="margin-top:6px">The printed book has no answers section, so check them with your teacher, or in the book's Digital Version if you have it.</p></div>`).join('');
+}
+function bookCard(st, parent) { // Progress: how far her lessons have got through each unit of the book
+  const us = bookUnits(st);
+  if (!us.length) return '';
+  const whose = parent ? `${esc(st.profile.name || 'Isla')}'s` : 'Your';
+  return `<div class="card"><h2>${whose} textbook</h2><ul class="list">${us.map((u) => `<li><span class="grow small"><b>Unit ${u.n}</b>, chapters ${esc(u.chapters)}<br><span class="muted">Past paper questions on page ${u.page}</span></span>
+      <span class="chip ${u.total && u.done === u.total ? 'ok' : ''}">${u.total && u.done === u.total ? 'ready' : `${u.done}/${u.total}`}</span></li>`).join('')}</ul>
+    <p class="tiny muted" style="margin-top:8px">Lessons done that match each unit of the book. Once a unit is ready, its past paper questions are worth doing on paper.</p></div>`;
+}
 function trackLevel(next) {
   // reading time per level (at most 10 minutes a visit, in case the phone was put down) and steps back to a simpler level
   const now = Date.now();
@@ -1225,6 +1249,7 @@ function renderDone(lesson) {
       <p style="margin-top:12px">${RUN.repeat ? 'Practice run done. Your saved scores have not changed.' : msg}</p>
       ${streakNote(RUN.streakBefore)}
     </div>
+    ${unitDoneCards(lesson)}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>
     ${next && next.ready && !RUN.repeat ? `<p class="small muted" style="margin-top:14px;text-align:center">Next time: ${esc(next.title)}</p>` : ''}`;
 }
@@ -1717,6 +1742,7 @@ function progressHTML(st, parent) {
     ${helpCard(st, parent)}
     ${testsCard(st, parent, p)}
     ${papersCard(st)}
+    ${bookCard(st, parent)}
     <div class="card"><h2>Worth another look</h2>${weak.length || stuck.length ? `<ul class="list">${weak.map((w) => `<li><span class="subj ${w.strand}"></span><span class="grow small"><b>${esc(w.title)}</b><br><span class="muted">${esc(w.why)}</span></span>${parent ? '' : `<a class="btn small ghost" href="#/lesson/${w.id}">Redo</a>`}</li>`).join('')}
       ${stuck.slice(0, 5).map((x) => `<li><span class="subj ${(lessonMeta(skillLesson(x.skill)) || {}).strand || ''}"></span><span class="grow small"><b>${esc(skillTitle(x.skill))}</b><br><span class="muted">keeps coming back in review: right ${x.right} of ${x.seen} times</span></span>${parent || !skillLesson(x.skill) ? '' : `<a class="btn small ghost" href="#/lesson/${skillLesson(x.skill)}">Redo</a>`}</li>`).join('')}</ul>` : '<p class="small muted">Nothing stands out yet.</p>'}</div>
     <div class="card"><h2>Recent sessions</h2>${sessions.length ? `<ul class="list">${sessions.map((x) => `<li><span class="when">${fmt(x.date).replace(/ \w+$/, '')}</span><span class="grow small">${esc((lessonMeta(x.lesson) || {}).title || x.lesson)}</span>
