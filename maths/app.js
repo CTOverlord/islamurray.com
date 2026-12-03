@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261204-110322';
+const VERSION = '20261204-114008';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -353,13 +353,28 @@ function mergeStates(a, b) {
   base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return base;
 }
+/* A new Apps Script deployment can leave a request hanging with no answer at all (seen on Briar's app, 4 Dec 2026),
+   and fetch has no time limit of its own, so every call gives up after API_TIMEOUT and a failed save tries again
+   by itself (scheduleRetry). */
+const API_TIMEOUT = { GET: 20000, POST: 30000 };
 async function api(method, payload) {
-  if (method === 'GET') {
-    const r = await fetch(`${COURSE.api}?a=get&k=${encodeURIComponent(payload.k)}`, { cache: 'no-store' });
-    return r.json();
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), API_TIMEOUT[method] || 30000);
+  try {
+    const r = method === 'GET'
+      ? await fetch(`${COURSE.api}?a=get&k=${encodeURIComponent(payload.k)}`, { cache: 'no-store', signal: ctl.signal })
+      : await fetch(COURSE.api, { method: 'POST', body: JSON.stringify(payload), signal: ctl.signal });
+    return await r.json();
+  } catch (e) {
+    throw ctl.signal.aborted ? new Error('the sheet did not answer in time') : e;
+  } finally {
+    clearTimeout(timer);
   }
-  const r = await fetch(COURSE.api, { method: 'POST', body: JSON.stringify(payload) });
-  return r.json();
+}
+let retryTimer = null, retryDelay = 0;
+function scheduleRetry() { // 10 s, then 20, 40 and so on, never more than 5 minutes apart
+  retryDelay = Math.min(retryDelay ? retryDelay * 2 : 10000, 300000);
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => syncNow(), retryDelay);
 }
 async function syncNow(opts = {}) {
   if (!COURSE || !S || MODE !== 'student' || !COURSE.api || !studentKey()) { paintSyncPill(); return; }
@@ -369,7 +384,8 @@ async function syncNow(opts = {}) {
   setSyncMeta({ lastTry: Date.now(), dirtySince: syncMeta().dirtySince || S.updatedAt });
   try {
     const j = await api('POST', { k: studentKey(), state: S, summary: buildSummary(S) });
-    if (!j.ok) throw new Error(j.error || 'not saved');
+    if (!j.ok) throw Object.assign(new Error(j.error || 'not saved'), { refused: j.error === 'key' });
+    retryDelay = 0; clearTimeout(retryTimer);
     if (j.newer && j.state) {
       S = mergeStates(S, j.state); save(false); syncAgain = true;
     } else if (S.updatedAt === sentAt) {
@@ -380,6 +396,7 @@ async function syncNow(opts = {}) {
     if (opts.loud) toast('Progress saved to the sheet.');
   } catch (e) {
     setSyncMeta({ error: String(e.message || e) });
+    if (navigator.onLine && !e.refused) scheduleRetry(); // offline: the 'online' event saves instead
     if (opts.loud) toast(navigator.onLine ? 'Could not reach the sheet. It will try again.' : 'Offline. It will save when you are back online.');
   } finally {
     syncing = false;
@@ -1845,16 +1862,17 @@ function renderParent() {
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
     <div class="section">${hasProgress(cached.state) ? progressHTML(st, true) : ''}</div>`;
 }
-async function parentFetch(loud) {
+async function parentFetch(loud, again) {
   if (!COURSE.api) return renderParent();
   try {
     const j = await api('GET', { k: parentKey() });
-    if (!j.ok) throw new Error(j.error || 'not allowed');
+    if (!j.ok) throw Object.assign(new Error(j.error || 'not allowed'), { refused: true });
     parentData = { state: j.state, syncedAt: j.syncedAt, fetchedAt: Date.now() };
     localStorage.setItem(LS_PARENT_CACHE, JSON.stringify(parentData));
     if (loud) toast('Up to date.');
   } catch (e) {
     if (loud) toast('Could not reach the progress sheet just now.');
+    if (!again && !e.refused) setTimeout(() => parentFetch(false, true), 5000); // one quick second try; the 5-minute refresh does the rest
   }
   renderParent();
 }

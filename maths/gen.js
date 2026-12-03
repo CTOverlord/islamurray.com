@@ -847,6 +847,66 @@
   } });
 
   /* =========================================================================================
+     N07 Direct proportion, N08 One quantity as a percentage of another (C1.11, C1.13)
+     ========================================================================================= */
+  const uniq = (ans, traps) => { const seen = new Set([ans]); return traps.filter((t) => !seen.has(t.v) && seen.add(t.v)); };
+
+  def('proportion', { title: 'Direct proportion', calc: false, make(r) {
+    const kind = r.pick(['pass', 'rope', 'muffin', 'pancake']);
+    const pickNM = (Ns, Mmax) => { let n, m, g = 0; do { n = r.pick(Ns); m = r.intEx(2, Mmax, [n]); } while ((m % n === 0 || n % m === 0) && g++ < 5); return [n, m]; };
+    let N, M, u, q, one, many, unit = '';
+    if (kind === 'pass') {
+      [N, M] = pickNM([2, 3, 4, 5, 6], 12); u = r.int(12, 32) * 5;
+      q = `A group buys ${N} day passes at a ski field for $${N * u}. How much would ${M} day passes cost?`; one = 'One day pass costs'; many = `${M} day passes cost`;
+    } else if (kind === 'rope') {
+      [N, M] = pickNM([3, 4, 5, 6, 8, 10, 12], 20); u = r.int(3, 9);
+      q = `Climbing rope is sold by the metre, and ${N} metres cost $${N * u}. How much do ${M} metres cost?`; one = 'One metre costs'; many = `${M} metres cost`;
+    } else {
+      const muf = kind === 'muffin', item = muf ? 'muffins' : 'pancakes';
+      const ing = muf ? r.pick([['butter', [10, 12, 15]], ['sugar', [10, 12, 15, 20]], ['flour', [20, 25, 30]]]) : ['milk', [20, 25, 30, 40, 50]];
+      [N, M] = pickNM(muf ? [4, 6, 8, 10, 12] : [4, 5, 6, 8, 10, 12], 24); u = r.pick(ing[1]); unit = muf ? 'g' : 'ml';
+      q = `A recipe for ${N} ${item} uses ${N * u} ${unit} of ${ing[0]}. How many ${muf ? 'grams' : 'millilitres'} of ${ing[0]} are needed for ${M} ${item}?`;
+      one = `For one ${item.slice(0, -1)} you need`; many = `For ${M} ${item} you need`;
+    }
+    const money = !unit, $ = money ? '$' : '', U = unit ? ` ${unit}` : '', X = N * u, res = M * u;
+    const traps = [{ v: fmt(u), msg: `That is the amount for one. Now multiply by ${M}.` }, { v: fmt(X * M), msg: `Divide by ${N} first, to find the amount for one.` }];
+    if (X + M - N > 0) traps.push({ v: fmt(X + M - N), msg: 'Proportion works by multiplying, not by adding or taking away the difference. Find the amount for one first.' });
+    return { p: { kind, N, M, u }, q, ans: money ? { type: 'num', v: fmt(res), money: true } : { type: 'num', v: fmt(res), unit },
+      steps: [{ t: `${one} ${$}${X} ÷ ${N} = ${$}`, v: fmt(u), a: U }, { t: `${many} ${M} × ${$}${u} = ${$}`, v: fmt(res), a: U }], traps: uniq(fmt(res), traps) };
+  } });
+
+  def('pct-as', { title: 'One quantity as a percentage of another', calc: true, make(r) {
+    const kind = r.pick(['test', 'units', 'units', 'snow', 'trip']);
+    const exact = (part, whole) => (1000 * part) % whole === 0; // the percentage has at most 1 decimal place
+    const pickPart = (whole, lo, hi, step = 1) => { const c = []; for (let k = Math.ceil(lo * whole / step) * step; k <= hi * whole; k += step) if (exact(k, whole)) c.push(k); return r.pick(c); };
+    let part, whole, q;
+    const steps = [], traps = [];
+    if (kind === 'test') {
+      whole = r.pick([20, 25, 40, 50, 60, 75, 80, 120, 150, 160, 200]); part = pickPart(whole, 0.3, 0.97);
+      q = `${r.pick(NAMES)} scored ${part} out of ${whole} in a test. What percentage is that?`;
+    } else if (kind === 'units') {
+      const [u1, u2, f, step] = r.pick([['cm', 'm', 100, 1], ['g', 'kg', 1000, 10], ['m', 'km', 1000, 10], ['minutes', 'hours', 60, 1]]);
+      const b = r.int(1, u2 === 'hours' ? 4 : 5), big = u2 === 'hours' && b === 1 ? 'hour' : u2;
+      whole = b * f; part = pickPart(whole, 0.05, 0.95, step);
+      q = `Write ${part} ${u1} as a percentage of ${b} ${big}.`;
+      steps.push({ t: `Same units first. ${b} ${big} is ${b} × ${f} = `, v: fmt(whole), a: ` ${u1}` });
+      if ((100 * part) % b === 0) traps.push({ v: fmt(100 * part / b), msg: `Change both to the same units first: ${b} ${big} is ${whole} ${u1}.` });
+    } else if (kind === 'snow') {
+      whole = r.int(16, 50) * 5; part = pickPart(whole, 1.05, 1.8);
+      q = `Last season a ski field had ${whole} cm of snow. This season it had ${part} cm. Write this season's snowfall as a percentage of last season's.`;
+      traps.push({ v: fmt(100 * part / whole - 100), msg: 'That is the increase. This season as a percentage of last season is more than 100%.' });
+    } else {
+      whole = r.pick([20, 25, 30, 40, 48, 50, 60, 75, 80]); part = pickPart(whole, 0.1, 0.9);
+      q = `There are ${whole} students on a school ski trip and ${part} of them are snowboarders. What percentage of the students are snowboarders?`;
+    }
+    const d = part / whole, P = 100 * part / whole;
+    steps.push({ t: `${part} ÷ ${whole} = `, v: fmt(d) }, { t: `${fmt(d)} × 100 = `, v: fmt(P), a: '%' });
+    traps.push({ v: fmt(d), msg: 'That is the decimal. Multiply by 100 to turn it into a percentage.' });
+    if ((1000 * whole) % part === 0) traps.push({ v: fmt(100 * whole / part), msg: 'Upside down. Divide the part by the whole, then multiply by 100.' });
+    return { p: { kind, part, whole }, q, ans: { type: 'num', v: fmt(P), unit: '%' }, steps, traps: uniq(fmt(P), traps) };
+  } });
+
+  /* =========================================================================================
      Answer checking
      ========================================================================================= */
   const norm = (s) => String(s == null ? '' : s).replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim();
