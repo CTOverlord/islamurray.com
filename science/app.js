@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261130-100721';
+const VERSION = '20261203-184207';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -93,7 +93,8 @@ function bookPractice(id) {
 function blankState() {
   return { v: 1, created: Date.now(), updatedAt: 0,
     profile: { name: 'Isla', start: null, days: [1, 2, 3, 4, 5], daysOff: [] },
-    lessons: {}, items: {}, sessions: [], quizzes: [], checkups: {}, flags: [] };
+    lessons: {}, items: {}, sessions: [], quizzes: [], checkups: {}, flags: [],
+    misses: [], followups: [], opens: [] }; // what she does after a miss, how it went next time, simulations opened
 }
 function loadState() {
   try {
@@ -306,10 +307,14 @@ function mergeStates(a, b) {
   const base = clone(aNewer ? a : b), other = aNewer ? b : a;
   for (const [id, l] of Object.entries(other.lessons || {})) if (!base.lessons[id] || (!base.lessons[id].done && l.done)) base.lessons[id] = l;
   for (const [id, it] of Object.entries(other.items || {})) if (!base.items[id] || (it.last || 0) > (base.items[id].last || 0)) base.items[id] = it;
-  const union = (x = [], y = []) => { const m = new Map(); x.concat(y).forEach((e) => m.set(e.id, e)); return [...m.values()].sort((p, q) => (p.t || 0) - (q.t || 0)); };
+  // every entry from both copies; for the same id the newer copy's entry wins (a miss is updated in place while she uses its panel)
+  const union = (x = [], y = []) => { const m = new Map(); y.concat(x).forEach((e) => m.set(e.id, e)); return [...m.values()].sort((p, q) => (p.t || 0) - (q.t || 0)); };
   base.sessions = union(base.sessions, other.sessions);
   base.quizzes = union(base.quizzes, other.quizzes);
   base.flags = union(base.flags, other.flags);
+  base.misses = union(base.misses, other.misses);
+  base.followups = union(base.followups, other.followups);
+  base.opens = union(base.opens, other.opens);
   for (const [k, c] of Object.entries(other.checkups || {})) if (!base.checkups[k] || (c.t || 0) > (base.checkups[k].t || 0)) base.checkups[k] = c;
   base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return base;
@@ -400,7 +405,7 @@ function checkupGaps(c) {
 }
 function buildSummary(st) {
   const s = status(st), sc = scoreStats(st), p = projection(st), wk = weekCount(st), subj = bySubject(st);
-  const si = streakInfo(st), offs = recentDaysOff(st);
+  const si = streakInfo(st), offs = recentDaysOff(st), hs = helpStats(st), lv = levelStats(st);
   const last = (st.sessions || []).filter((x) => x.kind === 'lesson').slice(-1)[0];
   const onPlan = s.before ? `Starts ${fmt(st.profile.start || COURSE.start, true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} lessons ahead` : `${-s.diff} lessons behind`;
   const quiz = weekQuizzes(st).slice(-1)[0];
@@ -425,6 +430,12 @@ function buildSummary(st) {
     ['Physics lessons', `${subj.Physics.done} of ${subj.Physics.total}`],
     ['Last lesson', last ? `${fmt(last.date)}: ${last.lesson} ${(lessonMeta(last.lesson) || {}).title || ''}` : '-'],
     ['Confusing bits flagged', String((st.flags || []).length)],
+    // what she does after a wrong answer, and whether that question was right the next time it came up on a later day
+    ...hs.rows.map((r) => [`After a miss: ${r.label.toLowerCase()}`, r.n ? `${r.n} time${r.n === 1 ? '' : 's'}; right next time ${nextTimeTxt(r)}` : '-']),
+    ['Questions like it, right first go', hs.twinOf ? `${hs.twinRight} of ${hs.twinOf}` : '-'],
+    ['Right but guessed', String(hs.guessed)],
+    ['Reading time per lesson (Plain / Exam / In depth)', lv ? `${lv.avg.map((m) => m.toFixed(1)).join(' / ')} min, last ${lv.n} lesson${lv.n === 1 ? '' : 's'}${lv.back ? `; went back to a simpler level in ${lv.back}` : ''}` : '-'],
+    ['Simulations opened', String((st.opens || []).filter((o) => o.kind === 'sim').length)],
     ['App version', VERSION],
   ];
   for (const k of ['biology', 'chemistry', 'physics']) {
@@ -576,7 +587,8 @@ async function openLesson(id) {
   if (!RUN || RUN.kind !== 'lesson' || RUN.id !== id) {
     const carried = RUN && RUN.kind === 'review-done' ? RUN.review : null;
     RUN = { kind: 'lesson', id, step: 0, q: 0, answers: [], exam: 0, examScores: [], examText: [], revealed: false,
-      started: Date.now(), review: carried, repeat: !!(S.lessons[id] && S.lessons[id].done), saved: false };
+      started: Date.now(), review: carried, repeat: !!(S.lessons[id] && S.lessons[id].done), saved: false,
+      ui: [], guessed: [], levelMs: [0, 0, 0], levelAt: Date.now(), back: 0 };
   }
   renderLesson(lesson);
 }
@@ -592,16 +604,162 @@ function runHead(lesson, stepName) {
     ${RUN.repeat ? '<p class="tiny muted" style="margin:-6px 0 12px">Practice run, your scores stay as they were.</p>' : ''}`
   : `<div class="step-label">${esc(stepName)}${RUN.repeat && RUN.step < 6 ? ' · practice run, your scores stay as they were' : ''}</div>`}`;
 }
-function explainSimply(id, link) {
+function explainSimply(id, link, open) {
   // the lesson's Plain English layer, folded away under a wrong answer, so being unsure always has a way back to basics
   const l = LESSONS[id];
   if (!l || !l.layers || !l.layers.simple) return '';
-  return `<details class="explain"><summary>Explain it simply</summary><div class="prose">${l.layers.simple}</div>
+  return `<details class="explain" data-track="simple" ${open ? 'open' : ''}><summary>Explain it simply</summary><div class="prose">${l.layers.simple}</div>
     <p class="tiny muted" style="margin-top:8px">From <b>${esc(l.title)}</b>.${link ? ` <a href="#/lesson/${l.id}">Open the whole lesson</a>` : ''}</p></details>`;
 }
 function firstPerLesson(rows, idOf) {
   const seen = new Set();
   return rows.map((r) => { const id = idOf(r); const first = !seen.has(id); seen.add(id); return first; });
+}
+
+/* ---------------- help after a wrong answer ----------------
+   Isla's feedback (3 Dec 2026): after a wrong answer the app moved on too fast. Now a wrong answer, or "Right, but
+   I guessed", opens a panel: Step by step, Explain it simply, Try one like it, Put it in my own words, and a Move on
+   button that is only ever her choice. Each miss is logged in S.misses as it happens and updated as she uses the
+   panel; the next time that question comes up on a later day, S.followups records whether she got it right, so the
+   Progress page and the sheet can show which kind of help is working for her. */
+let CUR_UI = null, CUR_Q = null, CUR_RENDER = null; // the panel on screen, its question, and how to redraw that screen
+const plain = (h) => String(h || '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const missRec = (id) => (S.misses || []).find((x) => x.id === id);
+function startMiss(key, where, lesson, guessed) {
+  const m = { id: uid(), t: Date.now(), date: today(), key, lesson, where };
+  if (guessed) m.guessed = true;
+  (S.misses = S.misses || []).push(m);
+  save();
+  return { missId: m.id, t0: Date.now(), guessed: !!guessed }; // the panel's own state; the log entry is found by id
+}
+function updMiss(ui, patch) {
+  const m = ui && missRec(ui.missId);
+  if (!m) return;
+  Object.assign(m, patch); save();
+}
+function closeUi(ui) { if (ui && !ui.closed) { ui.closed = true; updMiss(ui, { ms: Date.now() - ui.t0 }); } }
+function markGuessed(key) {
+  // right, but a guess: it comes back tomorrow like a miss (the score stays)
+  const it = S.items[key] || { box: 0, seen: 1, right: 1 };
+  it.box = 0; it.due = addDays(today(), 1); it.last = Date.now();
+  S.items[key] = it;
+}
+function noteFollowup(key, right, where) {
+  // the next time a missed question comes up on a later day: did it stick?
+  const t = today(), linked = new Set((S.followups || []).map((f) => f.miss));
+  const m = (S.misses || []).filter((x) => x.key === key && x.date < t && !linked.has(x.id)).pop();
+  if (m) (S.followups = S.followups || []).push({ id: uid(), t: Date.now(), date: t, miss: m.id, key, right: !!right, where });
+}
+function twinFor(t) {
+  if (!t) return null;
+  const order = shuffle([0, 1, 2, 3]);
+  return { q: t.q, options: order.map((k) => t.options[k]), answer: order.indexOf(t.answer), why: t.why };
+}
+const guessLink = () => '<div class="guess-row"><button class="link dim small" data-action="guessed">Right, but I guessed</button></div>';
+function missPanel(ui, q, lessonId, nav) {
+  const tw = q.twin, picked = !!tw && ui.twinPick !== undefined, twinRight = picked && ui.twinPick === tw.answer;
+  let twin = '';
+  if (tw && ui.twinShown) {
+    twin = `<div class="twin"><div class="q-count">One like it</div><div class="q-text">${tw.q}</div>
+      <div class="opts">${tw.options.map((o, k) => {
+        const cls = picked ? (k === tw.answer ? 'right' : k === ui.twinPick ? 'wrong' : '') : '';
+        return `<button class="opt ${cls}" data-action="m-twin-pick" data-k="${k}" ${picked ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
+      }).join('')}</div>
+      ${picked ? `<div class="why"><b class="${twinRight ? 'ok' : 'bad'}">${twinRight ? 'Right. You have got it.' : 'Not quite.'}</b> ${tw.why}
+        ${twinRight ? '' : `<p class="small" style="margin-top:6px">${q.more ? 'The step by step is open above: read it through once, slowly.' : 'Explain it simply is open above: read it through once.'} Then try putting it in your own words.</p>`}</div>` : ''}</div>`;
+  }
+  let own = '';
+  if (ui.ownOpen) {
+    own = ui.ownText === undefined
+      ? `<div class="own"><label class="lab small" for="own-text">In your own words: why is the answer “${q.options[q.answer]}”?</label>
+        <textarea id="own-text" rows="3" placeholder="One or two sentences, as if you were explaining it to a friend.">${esc(ui.ownDraft || '')}</textarea>
+        <button class="btn small soft" style="margin-top:8px" data-action="m-own-check">Compare with the explanation</button></div>`
+      : `<div class="own"><p class="small"><b>You wrote:</b> ${esc(ui.ownText)}</p><p class="small" style="margin-top:6px"><b>The explanation:</b> ${q.why}</p>
+        ${ui.ownRate === undefined ? `<p class="small muted" style="margin-top:10px">How close was yours?</p>
+          <div class="rate">${[[2, 'Spot on'], [1, 'Partly'], [0, 'Not really']].map(([r, l]) => `<button class="btn small ghost" data-action="m-own-rate" data-r="${r}">${l}</button>`).join('')}</div>`
+        : `<p class="tiny muted" style="margin-top:8px">You said ${['not really', 'partly', 'spot on'][ui.ownRate]}. Saved.${ui.ownRate < 2 && q.more && !ui.moreOpen ? ' The step by step above fills the gap.' : ''}</p>`}</div>`;
+  }
+  const waiting = !!tw && !picked; // a question like it is on offer or on screen: moving on stays her choice, but not the big button
+  const btns = [];
+  if (tw && !ui.twinShown) btns.push('<button class="btn" data-action="m-twin">Try one like it</button>');
+  else if (!waiting) btns.push(`<button class="btn" data-action="${nav.action}">${nav.label}</button>`);
+  if (!ui.ownOpen) btns.push('<button class="btn soft" data-action="m-own">Put it in my own words</button>');
+  if (waiting) btns.push(`<button class="btn ghost" data-action="${nav.action}">Move on →</button>`);
+  return `<div class="miss"><p class="miss-lead small">${ui.guessed ? 'Good call to say so. It comes back tomorrow, and here is the reasoning.' : 'Take your time with this one. Nothing moves on until you choose.'}</p>
+    ${q.more ? `<details class="explain step" data-track="more" ${ui.moreOpen ? 'open' : ''}><summary>Step by step</summary><div class="prose">${q.more}</div></details>` : ''}
+    ${explainSimply(lessonId, nav.link, ui.simpleOpen)}
+    ${twin}${own}
+    <div class="step-nav col">${btns.join('')}</div></div>`;
+}
+
+/* what is helping: each kind of help after a miss, and how often that question was right the next time */
+const PATHS = [['twin', 'Tried one like it'], ['more', 'Read the step by step'], ['simple', 'Read Explain it simply'],
+  ['own', 'Put it in own words'], ['again', 'Saw the card again'], ['none', 'Moved straight on']];
+function missPaths(m) {
+  const p = [];
+  if (typeof m.twin === 'boolean') p.push('twin');
+  if (m.more) p.push('more');
+  if (m.simple) p.push('simple');
+  if (m.own) p.push('own');
+  if (m.again) p.push('again');
+  return p.length ? p : ['none'];
+}
+function helpStats(st) {
+  const fu = new Map();
+  (st.followups || []).forEach((f) => { if (!fu.has(f.miss)) fu.set(f.miss, f); });
+  const rows = PATHS.map(([k, label]) => ({ k, label, n: 0, f: 0, r: 0 })), by = {};
+  rows.forEach((r) => { by[r.k] = r; });
+  const ms = st.misses || [];
+  for (const m of ms) {
+    const f = fu.get(m.id);
+    for (const k of missPaths(m)) { const r = by[k]; r.n++; if (f) { r.f++; if (f.right) r.r++; } }
+  }
+  const tw = ms.filter((m) => typeof m.twin === 'boolean');
+  return { rows, total: ms.length, twinOf: tw.length, twinRight: tw.filter((m) => m.twin).length,
+    guessed: ms.filter((m) => m.guessed).length, own: ms.filter((m) => m.own).slice(-5).reverse() };
+}
+function levelStats(st) {
+  const ls = (st.sessions || []).filter((x) => x.kind === 'lesson' && x.levels).slice(-10);
+  if (!ls.length) return null;
+  const avg = [0, 1, 2].map((k) => ls.reduce((a, x) => a + (x.levels[k] || 0), 0) / ls.length / 60);
+  return { n: ls.length, avg, back: ls.filter((x) => x.back).length };
+}
+const nextTimeTxt = (r) => (r.f ? `${r.r} of ${r.f}${r.f >= 5 ? ` (${pct(r.r, r.f)}%)` : ''}` : 'not asked again yet');
+const minTxt = (m) => (m < 1 ? 'under a minute' : `${Math.round(m)} min`);
+function helpCard(st, parent) {
+  const h = helpStats(st), lv = levelStats(st), sims = (st.opens || []).filter((o) => o.kind === 'sim').length;
+  if (!h.total && !lv && !sims) return '';
+  const name = parent ? esc(st.profile.name || 'Isla') : 'you';
+  return `<div class="card helps"><h2>What's helping</h2>
+    ${h.total ? `<p class="small muted">After a wrong answer or a guess: what ${name} did, and how it went the next time that question came up on a later day.</p>
+      <div class="tbl"><table><thead><tr><th>After a miss</th><th>Times</th><th>Right next time</th></tr></thead><tbody>
+      ${h.rows.filter((r) => r.n).map((r) => `<tr><td>${r.label}</td><td>${r.n}</td><td>${nextTimeTxt(r)}</td></tr>`).join('')}</tbody></table></div>
+      ${h.twinOf ? `<p class="small">Questions like it, right first go: <b>${h.twinRight} of ${h.twinOf}</b>.</p>` : ''}
+      ${h.guessed ? `<p class="small">Right but guessed: <b>${h.guessed}</b>. Those come back the next day, like a miss.</p>` : ''}` : ''}
+    ${lv ? `<p class="small">Reading time per lesson, last ${lv.n}: Plain English <b>${minTxt(lv.avg[0])}</b>, Exam level <b>${minTxt(lv.avg[1])}</b>, In depth <b>${minTxt(lv.avg[2])}</b>.${lv.back ? ` Went back to a simpler level in ${lv.back} of them.` : ''}</p>` : ''}
+    ${sims ? `<p class="small">Simulations opened: <b>${sims}</b>.</p>` : ''}
+    ${h.own.length ? `<h3>In ${parent ? `${name}'s` : 'your'} own words</h3><ul class="result-list">${h.own.map((m) => `<li><div class="tiny muted">${fmt(m.date)} · ${esc((lessonMeta(m.lesson) || {}).title || m.lesson)}${m.rate !== undefined ? ` · rated it ${['not really', 'partly', 'spot on'][m.rate]}` : ''}</div>
+      ${m.q ? `<div class="small" style="margin-top:2px"><b>${esc(m.q)}</b></div>` : ''}<div class="small" style="margin-top:2px">${esc(m.own)}</div></li>`).join('')}</ul>` : ''}
+    <p class="tiny muted" style="margin-top:10px">Early days. A row needs about 10 next times before its number means much, and one miss can use several kinds of help, so the rows overlap.</p></div>`;
+}
+function tryCard(t) {
+  // a guided PhET simulation at the end of Plain English: a few things to do, then one thing to notice
+  return `<div class="card try"><div class="row"><span class="chip acc">Try it</span><b>${esc(t.title)}</b></div>
+    <ol class="small" style="margin-top:10px">${t.steps.map((s) => `<li>${s}</li>`).join('')}</ol>
+    <a class="btn soft full" style="margin-top:12px" href="${esc(t.url)}" target="_blank" rel="noopener" data-action="sim-open" data-sim="${esc(t.sim)}">Open the simulation ↗</a>
+    <p class="small" style="margin-top:12px"><b>Then:</b> ${t.q}</p>
+    <details class="how"><summary class="link small">Show the answer</summary><p class="small">${t.a}</p></details>
+    <p class="tiny muted" style="margin-top:8px">A free simulation from PhET, University of Colorado Boulder. It needs internet and opens in a new tab, so come back here when you are done.</p></div>`;
+}
+function trackLevel(next) {
+  // reading time per level (at most 10 minutes a visit, in case the phone was put down) and steps back to a simpler level
+  const now = Date.now();
+  RUN.levelMs = RUN.levelMs || [0, 0, 0];
+  if (RUN.step <= 2) {
+    RUN.levelMs[RUN.step] += Math.min(now - (RUN.levelAt || now), 600000);
+    if (next < RUN.step) RUN.back = (RUN.back || 0) + 1;
+  }
+  RUN.levelAt = now;
 }
 function flagBox(where) {
   return `<details class="flag-box"><summary class="link dim small">Something here doesn't make sense</summary>
@@ -618,6 +776,7 @@ function renderLesson(lesson) {
       : '<div class="callout note">Going deeper: the why behind it, and the traps.</div>') : '';
     const nextLabel = ['Next: Exam level', 'Next: In depth', 'Next: Must know'][st];
     body = `${st === 0 ? bookLine(lesson.id) : ''}${intro}<div class="prose">${lesson.layers[key]}</div>
+      ${st === 0 && lesson.try ? tryCard(lesson.try) : ''}
       <div class="step-nav">${st > 0 ? '<button class="btn ghost" data-action="step" data-d="-1">Back</button>' : ''}<button class="btn" data-action="step" data-d="1">${nextLabel} →</button></div>
       ${flagBox(STEPS[st])}`;
   } else if (st === 3) {
@@ -625,8 +784,10 @@ function renderLesson(lesson) {
       <ul class="mustknow" style="margin-top:10px">${lesson.mustknow.map((m) => `<li>${m}</li>`).join('')}</ul>
       <div class="step-nav"><button class="btn ghost" data-action="step" data-d="-1">Back</button><button class="btn" data-action="step" data-d="1">Next: Quick check →</button></div>`;
   } else if (st === 4) {
-    const i = RUN.q, q = lesson.check[i], a = RUN.answers[i];
-    const answered = a !== undefined;
+    const i = RUN.q, q = lesson.check[i], a = RUN.answers[i], ui = (RUN.ui || [])[i];
+    const answered = a !== undefined, ok = a === q.answer;
+    const nextLabel = i + 1 < lesson.check.length ? 'Next question →' : 'Next: Exam question →';
+    CUR_Q = q; CUR_UI = ui || null; CUR_RENDER = () => renderLesson(lesson);
     body = `<div class="q-count">Question ${i + 1} of ${lesson.check.length}</div>
       <div class="q-text">${q.q}</div>
       <div class="opts">${q.options.map((o, k) => {
@@ -634,8 +795,9 @@ function renderLesson(lesson) {
         if (answered) cls = k === q.answer ? 'right' : k === a ? 'wrong' : '';
         return `<button class="opt ${cls}" data-action="answer" data-k="${k}" ${answered ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
       }).join('')}</div>
-      ${answered ? `<div class="why"><b class="${a === q.answer ? 'ok' : 'bad'}">${a === q.answer ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>
-        <div class="step-nav"><button class="btn" data-action="next-q">${i + 1 < lesson.check.length ? 'Next question →' : 'Next: Exam question →'}</button></div>` : ''}
+      ${answered ? `<div class="why"><b class="${ok ? 'ok' : 'bad'}">${ok ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>
+        ${ui ? missPanel(ui, q, lesson.id, { action: 'next-q', label: nextLabel, link: false })
+          : `${ok ? guessLink() : ''}<div class="step-nav"><button class="btn" data-action="next-q">${nextLabel}</button></div>`}` : ''}
       ${flagBox('Quick check ' + (i + 1))}`;
   } else if (st === 5) {
     const i = RUN.exam, q = lesson.examQs[i];
@@ -678,13 +840,14 @@ function finishLesson(lesson, right, ex, exOf) {
   S.lessons[lesson.id] = { done: t, t: Date.now(), check: right, checkOf: lesson.check.length, exam: ex, examOf: exOf, minutes,
     answers: RUN.examText.map((x) => (x || '').slice(0, 1500)) };
   lesson.check.forEach((q, i) => {
-    const key = `${lesson.id}:q${i}`;
-    if (RUN.answers[i] === q.answer) { S.items[key] = { box: 1, seen: 1, right: 1, due: addDays(t, INTERVALS[1]), last: Date.now() }; }
-    else { S.items[key] = { box: 0, seen: 1, right: 0, due: addDays(t, 1), last: Date.now() }; }
+    const key = `${lesson.id}:q${i}`, ok = RUN.answers[i] === q.answer;
+    if (ok && !(RUN.guessed || [])[i]) { S.items[key] = { box: 1, seen: 1, right: 1, due: addDays(t, INTERVALS[1]), last: Date.now() }; }
+    else { S.items[key] = { box: 0, seen: 1, right: ok ? 1 : 0, due: addDays(t, 1), last: Date.now() }; } // a miss or a guess: back tomorrow
   });
   lesson.cards.forEach((_, i) => { S.items[`${lesson.id}:c${i}`] = { box: 0, seen: 0, right: 0, due: addDays(t, 1), last: Date.now() }; });
   S.sessions.push({ id: uid(), t: Date.now(), date: t, kind: 'lesson', lesson: lesson.id, check: right, checkOf: lesson.check.length,
-    exam: ex, examOf: exOf, minutes, review: RUN.review || null });
+    exam: ex, examOf: exOf, minutes, review: RUN.review || null,
+    levels: (RUN.levelMs || [0, 0, 0]).map((ms) => Math.round(ms / 1000)), back: RUN.back || 0 }); // seconds on each level
   save();
 }
 
@@ -711,7 +874,8 @@ async function buildReviewQueue(keys) {
     if (ref[0] === 'q' && lesson.check[n]) {
       const q = lesson.check[n];
       const order = shuffle([0, 1, 2, 3]);
-      out.push({ key, type: 'q', lesson: id, q: q.q, options: order.map((k) => q.options[k]), answer: order.indexOf(q.answer), why: q.why });
+      out.push({ key, type: 'q', lesson: id, q: q.q, options: order.map((k) => q.options[k]), answer: order.indexOf(q.answer), why: q.why,
+        more: q.more, twin: twinFor(q.twin) });
     } else if (ref[0] === 'c' && lesson.cards[n]) {
       out.push({ key, type: 'c', lesson: id, front: lesson.cards[n].front, back: lesson.cards[n].back });
     }
@@ -749,24 +913,35 @@ function renderReview() {
     return;
   }
   const meta = lessonMeta(item.lesson);
-  const from = `<p class="tiny muted" style="margin-bottom:6px">From: ${esc(item.from ? `${item.from}${meta ? ` (${meta.title})` : ''}` : meta ? meta.title : item.lesson)}</p>`;
+  const from = `<p class="tiny muted" style="margin-bottom:6px">${item.again ? 'Second look · ' : ''}From: ${esc(item.from ? `${item.from}${meta ? ` (${meta.title})` : ''}` : meta ? meta.title : item.lesson)}</p>`;
+  CUR_Q = item.type === 'q' ? item : null; CUR_UI = item.ui || null; CUR_RENDER = renderReview;
   if (item.type === 'q') {
-    const a = item.picked;
+    const a = item.picked, ok = a === item.answer;
     app().innerHTML = head + `<div class="q-count">Item ${r.i + 1} of ${r.queue.length}</div>${from}<div class="q-text">${item.q}</div>
       <div class="opts">${item.options.map((o, k) => {
         let cls = ''; if (a !== undefined) cls = k === item.answer ? 'right' : k === a ? 'wrong' : '';
         return `<button class="opt ${cls}" data-action="review-answer" data-k="${k}" ${a !== undefined ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
       }).join('')}</div>
-      ${a !== undefined ? `<div class="why"><b class="${a === item.answer ? 'ok' : 'bad'}">${a === item.answer ? 'Right.' : 'Not quite.'}</b> ${item.why}</div>
-        ${a !== item.answer ? explainSimply(item.lesson, true) : ''}
-        <div class="step-nav"><button class="btn" data-action="review-next">Next →</button></div>` : ''}`;
+      ${a !== undefined ? `<div class="why"><b class="${ok ? 'ok' : 'bad'}">${ok ? 'Right.' : 'Not quite.'}</b> ${item.why}</div>
+        ${item.ui ? missPanel(item.ui, item, item.lesson, { action: 'review-next', label: 'Next →', link: true })
+          : `${ok ? guessLink() : ''}<div class="step-nav"><button class="btn" data-action="review-next">Next →</button></div>`}` : ''}`;
+  } else if (item.ui) {
+    // "Not yet" on a card: no rush to the next one. Read it again, and see it once more at the end if she wants
+    app().innerHTML = head + `<div class="q-count">Item ${r.i + 1} of ${r.queue.length}</div>${from}
+      <div class="card flip"><div class="front">${item.front}</div><div class="back">${item.back}</div></div>
+      <div class="why"><b class="bad">Not yet.</b> That is what reviews are for. Read it once more: it comes back tomorrow.</div>
+      <div class="miss">${explainSimply(item.lesson, true, item.ui.simpleOpen)}
+        <div class="step-nav col"><button class="btn" data-action="card-again">Show it again at the end</button><button class="btn ghost" data-action="review-next">Move on →</button></div></div>`;
   } else {
     app().innerHTML = head + `<div class="q-count">Item ${r.i + 1} of ${r.queue.length}</div>${from}
       <div class="card flip"><div class="front">${item.front}</div>${item.shown ? `<div class="back">${item.back}</div>` : ''}</div>
-      ${item.shown ? `<p class="small muted" style="margin-top:12px;text-align:center">Did you remember it?</p>
+      ${!item.shown ? '<div class="step-nav"><button class="btn" data-action="card-show">Show the answer</button></div>'
+      : item.again ? `<p class="small muted" style="margin-top:12px;text-align:center">Did it stick this time?</p>
+        <div class="step-nav"><button class="btn ghost" data-action="card-grade" data-ok="0">Still not</button><button class="btn" data-action="card-grade" data-ok="1">Got it now</button></div>
+        <p class="tiny muted" style="margin-top:8px;text-align:center">A second look is not scored. It comes back tomorrow either way.</p>`
+      : `<p class="small muted" style="margin-top:12px;text-align:center">Did you remember it?</p>
         <div class="step-nav"><button class="btn ghost" data-action="card-grade" data-ok="0">Not yet</button><button class="btn" data-action="card-grade" data-ok="1">Got it</button></div>
-        ${explainSimply(item.lesson, true)}`
-      : `<div class="step-nav"><button class="btn" data-action="card-show">Show the answer</button></div>`}`;
+        ${explainSimply(item.lesson, true)}`}`;
   }
 }
 
@@ -787,9 +962,10 @@ async function openQuiz() {
     const fromOlder = shuffle(pool.filter((p) => !p.recent)).slice(0, QUIZ_SIZE - fromRecent.length);
     const qs = shuffle(fromRecent.concat(fromOlder)).map((p) => {
       const order = shuffle([0, 1, 2, 3]);
-      return { key: `${p.id}:q${p.i}`, lesson: p.id, q: p.q.q, options: order.map((k) => p.q.options[k]), answer: order.indexOf(p.q.answer), why: p.q.why };
+      return { key: `${p.id}:q${p.i}`, lesson: p.id, q: p.q.q, options: order.map((k) => p.q.options[k]), answer: order.indexOf(p.q.answer), why: p.q.why,
+        more: p.q.more, twin: twinFor(p.q.twin) };
     });
-    RUN = { kind: 'quiz', qs, i: 0, picks: [], lessons: recent };
+    RUN = { kind: 'quiz', qs, i: 0, picks: [], lessons: recent, ui: [], guessed: [] };
   }
   renderQuiz();
 }
@@ -802,7 +978,7 @@ function renderQuiz() {
     if (!r.saved) {
       r.saved = true; r.streakBefore = streakInfo();
       S.quizzes.push({ id: uid(), t: Date.now(), date: today(), kind: 'week', score, of: r.qs.length, lessons: r.lessons, noLesson: !lessonWaiting() });
-      r.qs.forEach((x, i) => { if (r.picks[i] !== x.answer) scheduleItem(x.key, false); });
+      r.qs.forEach((x, i) => { if (r.picks[i] !== x.answer) scheduleItem(x.key, false); else if ((r.guessed || [])[i]) markGuessed(x.key); });
       save();
     }
     const wrong = r.qs.map((x, i) => ({ x, p: r.picks[i] })).filter((o) => o.p !== o.x.answer);
@@ -815,15 +991,16 @@ function renderQuiz() {
       <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
     return;
   }
-  const a = r.picks[r.i];
+  const a = r.picks[r.i], ok = a === q.answer, ui = (r.ui || [])[r.i];
+  CUR_Q = q; CUR_UI = ui || null; CUR_RENDER = renderQuiz;
   app().innerHTML = head + `<div class="q-count">Question ${r.i + 1} of ${r.qs.length}</div><div class="q-text">${q.q}</div>
     <div class="opts">${q.options.map((o, k) => {
       let cls = ''; if (a !== undefined) cls = k === q.answer ? 'right' : k === a ? 'wrong' : '';
       return `<button class="opt ${cls}" data-action="quiz-answer" data-k="${k}" ${a !== undefined ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
     }).join('')}</div>
-    ${a !== undefined ? `<div class="why"><b class="${a === q.answer ? 'ok' : 'bad'}">${a === q.answer ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>
-      ${a !== q.answer ? explainSimply(q.lesson, false) : ''}
-      <div class="step-nav"><button class="btn" data-action="quiz-next">Next →</button></div>` : ''}`;
+    ${a !== undefined ? `<div class="why"><b class="${ok ? 'ok' : 'bad'}">${ok ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>
+      ${ui ? missPanel(ui, q, q.lesson, { action: 'quiz-next', label: 'Next →', link: false })
+        : `${ok ? guessLink() : ''}<div class="step-nav"><button class="btn" data-action="quiz-next">Next →</button></div>`}` : ''}`;
 }
 
 /* ---------------- monthly test ----------------
@@ -1048,6 +1225,7 @@ function progressHTML(st, parent) {
       <p class="small">Quick checks, last ${sc.n || 0} lessons: <b>${sc.check === null ? '-' : sc.check + '%'}</b></p>
       <p class="small">Exam questions (self-marked): <b>${sc.exam === null ? '-' : sc.exam + '%'}</b></p>
       <p class="small">Weekly quizzes: ${weekQuizzes(st).length ? weekQuizzes(st).slice(-5).map((q) => `<span class="chip" style="margin:2px 4px 2px 0">${q.score}/${q.of} ${fmt(q.date).replace(/^\w+ /, '')}</span>`).join('') : 'none yet'}</p></div>
+    ${helpCard(st, parent)}
     ${testsCard(st, parent, p)}
     <div class="card"><h2>Check-ups</h2>${cu.map(({ k, c }) => `<p class="small"><b>${k[0].toUpperCase() + k.slice(1)}</b>: ${c ? `${c.score}/${c.of} on ${fmt(c.date)}${checkupGaps(c).length ? `<br><span class="muted">To build up: ${esc(checkupGaps(c).join(', '))}</span>` : ''}` : '<span class="muted">not done yet</span>'}</p>`).join('')}</div>
     <div class="card"><h2>Worth another look</h2>${weak.length ? `<ul class="list">${weak.map((w) => `<li><span class="subj ${w.subject}"></span><span class="grow small"><b>${esc(w.title)}</b><br><span class="muted">${esc(w.why)}</span></span>${parent ? '' : `<a class="btn small ghost" href="#/lesson/${w.id}">Redo</a>`}</li>`).join('')}</ul>` : '<p class="small muted">Nothing stands out yet.</p>'}</div>
@@ -1182,18 +1360,51 @@ document.addEventListener('click', guard((ev) => {
     save(); el.closest('details').open = false; document.getElementById('flag-note').value = '';
     return toast('Thanks. That gets fixed.');
   }
+  if (a === 'sim-open') { // the link itself opens the simulation in a new tab; this only notes that she opened it
+    (S.opens = S.opens || []).push({ id: uid(), t: Date.now(), date: today(), kind: 'sim', lesson: RUN && RUN.id, sim: el.dataset.sim });
+    save(); return;
+  }
+  // the help panel after a miss (lesson quick check, review and weekly quiz all share it)
+  if (CUR_UI && a.startsWith('m-')) {
+    const ui = CUR_UI, q = CUR_Q;
+    if (a === 'm-twin') { ui.twinShown = true; return CUR_RENDER(); }
+    if (a === 'm-twin-pick' && q && q.twin) {
+      const k = Number(el.dataset.k), ok = k === q.twin.answer;
+      ui.twinPick = k; updMiss(ui, { twin: ok });
+      if (!ok) { if (q.more) { ui.moreOpen = true; updMiss(ui, { more: true }); } else { ui.simpleOpen = true; updMiss(ui, { simple: true }); } }
+      return CUR_RENDER();
+    }
+    if (a === 'm-own') { ui.ownOpen = true; CUR_RENDER(); const ta = document.getElementById('own-text'); if (ta) ta.focus(); return; }
+    if (a === 'm-own-check' && q) {
+      const text = ((document.getElementById('own-text') || {}).value || '').trim();
+      if (!text) return toast('Write a sentence first, even a rough one.');
+      ui.ownText = text.slice(0, 600);
+      updMiss(ui, { own: ui.ownText, q: plain(q.q).slice(0, 160) });
+      return CUR_RENDER();
+    }
+    if (a === 'm-own-rate') { ui.ownRate = Number(el.dataset.r); updMiss(ui, { rate: ui.ownRate }); return CUR_RENDER(); }
+  }
   // lesson steps
   if (RUN && RUN.kind === 'lesson') {
     const lesson = LESSONS[RUN.id];
-    if (a === 'level') { RUN.step = Number(el.dataset.l); window.scrollTo(0, 0); return renderLesson(lesson); }
+    if (a === 'level') { const n = Number(el.dataset.l); trackLevel(n); RUN.step = n; window.scrollTo(0, 0); return renderLesson(lesson); }
     if (a === 'step') {
-      const d = Number(el.dataset.d);
-      if (RUN.step === 5 && d < 0) { RUN.step = 3; RUN.q = 0; }
-      else RUN.step = Math.max(0, Math.min(6, RUN.step + d));
+      const d = Number(el.dataset.d), n = RUN.step === 5 && d < 0 ? 3 : Math.max(0, Math.min(6, RUN.step + d));
+      if (RUN.step === 5 && d < 0) RUN.q = 0;
+      trackLevel(n); RUN.step = n;
       window.scrollTo(0, 0); return renderLesson(lesson);
     }
-    if (a === 'answer') { RUN.answers[RUN.q] = Number(el.dataset.k); return renderLesson(lesson); }
+    if (a === 'answer' || a === 'guessed') {
+      const i = RUN.q, key = `${lesson.id}:q${i}`, where = RUN.repeat ? 'redo' : 'lesson';
+      RUN.ui = RUN.ui || []; RUN.guessed = RUN.guessed || [];
+      if (a === 'answer') {
+        RUN.answers[i] = Number(el.dataset.k);
+        if (RUN.answers[i] !== lesson.check[i].answer) RUN.ui[i] = startMiss(key, where, lesson.id);
+      } else { RUN.ui[i] = startMiss(key, where, lesson.id, true); RUN.guessed[i] = true; }
+      return renderLesson(lesson);
+    }
     if (a === 'next-q') {
+      closeUi((RUN.ui || [])[RUN.q]);
       if (RUN.q + 1 < lesson.check.length) RUN.q++; else { RUN.step = 5; RUN.exam = 0; RUN.revealed = false; }
       window.scrollTo(0, 0); return renderLesson(lesson);
     }
@@ -1208,15 +1419,46 @@ document.addEventListener('click', guard((ev) => {
   }
   if (RUN && RUN.kind === 'review') {
     const item = RUN.queue[RUN.i];
-    if (a === 'review-answer') { item.picked = Number(el.dataset.k); RUN.of++; if (item.picked === item.answer) RUN.score++; scheduleItem(item.key, item.picked === item.answer); save(); return renderReview(); }
+    if (a === 'review-answer') {
+      item.picked = Number(el.dataset.k); RUN.of++;
+      const ok = item.picked === item.answer;
+      if (ok) RUN.score++;
+      noteFollowup(item.key, ok, 'review');
+      scheduleItem(item.key, ok);
+      if (ok) save(); else item.ui = startMiss(item.key, 'review', item.lesson);
+      return renderReview();
+    }
+    if (a === 'guessed') { item.ui = startMiss(item.key, 'review', item.lesson, true); markGuessed(item.key); save(); return renderReview(); }
     if (a === 'card-show') { item.shown = true; return renderReview(); }
-    if (a === 'card-grade') { const ok = el.dataset.ok === '1'; RUN.of++; if (ok) RUN.score++; scheduleItem(item.key, ok); save(); RUN.i++; window.scrollTo(0, 0); return renderReview(); }
-    if (a === 'review-next') { RUN.i++; window.scrollTo(0, 0); return renderReview(); }
+    if (a === 'card-grade') {
+      const ok = el.dataset.ok === '1';
+      if (item.again) { RUN.i++; window.scrollTo(0, 0); return renderReview(); } // a second look is not scored
+      RUN.of++; if (ok) RUN.score++;
+      noteFollowup(item.key, ok, 'review');
+      scheduleItem(item.key, ok);
+      if (!ok) { item.ui = startMiss(item.key, 'card', item.lesson); return renderReview(); }
+      save(); RUN.i++; window.scrollTo(0, 0); return renderReview();
+    }
+    if (a === 'card-again') {
+      updMiss(item.ui, { again: true }); closeUi(item.ui);
+      RUN.queue.push({ key: item.key, type: 'c', lesson: item.lesson, front: item.front, back: item.back, again: true });
+      RUN.i++; window.scrollTo(0, 0); return renderReview();
+    }
+    if (a === 'review-next') { closeUi(item && item.ui); RUN.i++; window.scrollTo(0, 0); return renderReview(); }
     if (a === 'review-continue') { const then = RUN.then; RUN = { kind: 'review-done', review: { score: RUN.score, of: RUN.of } }; return go(`#/lesson/${then}`); }
   }
   if (RUN && RUN.kind === 'quiz') {
-    if (a === 'quiz-answer') { RUN.picks[RUN.i] = Number(el.dataset.k); return renderQuiz(); }
-    if (a === 'quiz-next') { RUN.i++; window.scrollTo(0, 0); return renderQuiz(); }
+    const q = RUN.qs[RUN.i];
+    RUN.ui = RUN.ui || []; RUN.guessed = RUN.guessed || [];
+    if (a === 'quiz-answer') {
+      RUN.picks[RUN.i] = Number(el.dataset.k);
+      const ok = RUN.picks[RUN.i] === q.answer;
+      noteFollowup(q.key, ok, 'quiz');
+      if (ok) save(); else RUN.ui[RUN.i] = startMiss(q.key, 'quiz', q.lesson);
+      return renderQuiz();
+    }
+    if (a === 'guessed') { RUN.ui[RUN.i] = startMiss(q.key, 'quiz', q.lesson, true); RUN.guessed[RUN.i] = true; return renderQuiz(); }
+    if (a === 'quiz-next') { closeUi(RUN.ui[RUN.i]); RUN.i++; window.scrollTo(0, 0); return renderQuiz(); }
   }
   if (RUN && RUN.kind === 'checkup' && a === 'checkup-answer') { RUN.picks[RUN.i] = Number(el.dataset.k); RUN.i++; window.scrollTo(0, 0); return renderCheckup(); }
   if (RUN && RUN.kind === 'test' && a.startsWith('test-')) {
@@ -1284,6 +1526,15 @@ document.addEventListener('click', guard((ev) => {
     save(); toast('Progress wiped.'); return go('#/today');
   }
 }));
+// which kinds of help she opens in the panel after a miss (toggle does not bubble, so listen while capturing)
+document.addEventListener('toggle', (ev) => {
+  const d = ev.target;
+  if (!CUR_UI || !d.matches || !d.matches('.miss details[data-track]')) return;
+  const what = d.dataset.track;
+  if (what === 'more') CUR_UI.moreOpen = d.open; else CUR_UI.simpleOpen = d.open;
+  if (d.open) updMiss(CUR_UI, { [what]: true });
+}, true);
+document.addEventListener('input', (ev) => { if (ev.target.id === 'own-text' && CUR_UI) CUR_UI.ownDraft = ev.target.value; });
 // a monthly test keeps every keystroke and tick, so a phone that sleeps or closes the app loses nothing
 let draftTimer = null;
 document.addEventListener('input', (ev) => {

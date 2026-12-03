@@ -222,7 +222,29 @@ label.lab { display: block; font-weight: 700; margin-top: 12px; }
 .explain summary::before { content: "+ "; }
 .explain[open] summary::before { content: "− "; }
 .explain > .prose, .explain > p { padding: 0 14px; }
-.explain > p:last-child { padding-bottom: 12px; }
+.explain > p:last-child, .explain > .prose:last-child { padding-bottom: 12px; }
+
+/* ---------- help after a wrong answer ---------- */
+.miss { margin-top: 12px; }
+.miss-lead { color: var(--dim); }
+.miss .explain { margin-top: 10px; }
+.explain figure.dg { padding: 8px; margin-left: -6px; margin-right: -6px; } /* a little more width for diagrams on a phone */
+.explain.step { border-left-color: var(--chem); }
+.explain.step summary { color: var(--chem); }
+.twin, .own { margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); }
+.own textarea { width: 100%; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
+.rate { display: flex; gap: 8px; margin-top: 6px; }
+.rate .btn { flex: 1; padding: 0 8px; }
+.step-nav.col { flex-direction: column; margin-top: 16px; }
+.guess-row { text-align: right; }
+.guess-row .link { padding: 8px 0 0; }
+.card.try { margin-top: 18px; border-left: 4px solid var(--accent); }
+.card.try ol { padding-left: 1.2rem; }
+.helps .tbl { overflow-x: auto; margin: .7rem 0; border: 1px solid var(--line); border-radius: 12px; }
+.helps table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+.helps th, .helps td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+.helps thead th { border-top: 0; background: var(--panel-2); font-weight: 700; }
+.helps h3 { margin-top: 1rem; }
 
 /* ---------- streak ---------- */
 .streak-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
