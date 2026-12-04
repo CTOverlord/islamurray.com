@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261204-153009';
+const VERSION = '20261204-175103';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -660,10 +660,10 @@ function bindKP(holder, kind, submit) { KP = { holder, kind: kind || { kind: 'nu
 const kpShow = (t) => (t ? esc(t) : '<span class="ph">Type your answer</span>');
 function keypadHTML(kind, typed, opts = {}) {
   const k = kind || { kind: 'num' };
-  const extra = k.kind === 'expr' ? (k.letters || []).concat(k.sq ? ['²'] : [], ['+', '(', ')']) : k.kind === 'ratio' ? [':'] : k.kind === 'pf' ? ['×', '^'] : [];
+  const extra = k.kind === 'expr' ? (k.letters || []).concat(k.sq ? ['²'] : [], ['+', '(', ')']) : k.kind === 'ratio' ? [':'] : k.kind === 'pf' ? ['×', '^'] : k.kind === 'list' || k.kind === 'pair' ? [','] : [];
   const key = (x, cls = '') => `<button type="button" class="kk ${cls}" data-action="kp" data-k="${esc(x)}">${x === 'space' ? 'space' : x === 'back' ? '⌫' : esc(x)}</button>`;
   const rows = [['7', '8', '9', 'back'], ['4', '5', '6', '/'], ['1', '2', '3', '−'], ['0', '.', 'space']];
-  const hint = opts.hint !== false && k.kind === 'num' ? '<p class="tiny muted kp-hint">Fractions: 3/4. Mixed numbers: 2 3/4, with a space. Negatives: − first.</p>' : k.kind === 'pf' ? '<p class="tiny muted kp-hint">Like 2 × 2 × 3, or 2^2 × 3 for powers.</p>' : k.kind === 'ratio' ? '<p class="tiny muted kp-hint">Like 2:3, with a colon between the parts.</p>' : '';
+  const hint = opts.hint !== false && k.kind === 'num' ? '<p class="tiny muted kp-hint">Fractions: 3/4. Mixed numbers: 2 3/4, with a space. Negatives: − first.</p>' : k.kind === 'pf' ? '<p class="tiny muted kp-hint">Like 2 × 2 × 3, or 2^2 × 3 for powers.</p>' : k.kind === 'ratio' ? '<p class="tiny muted kp-hint">Like 2:3, with a colon between the parts.</p>' : k.kind === 'list' ? '<p class="tiny muted kp-hint">Commas between the numbers, like −1, 0, 1.</p>' : k.kind === 'pair' ? '<p class="tiny muted kp-hint">x first, then a comma, then y: like 3, −2.</p>' : '';
   return `<div class="keypad">
     <div class="kp-row-display">${opts.money ? '<span class="kp-unit">$</span>' : ''}<div class="kp-display" id="kp-display" aria-live="polite">${kpShow(typed)}</div>${opts.unit ? `<span class="kp-unit">${esc(opts.unit)}</span>` : ''}</div>
     ${hint}
@@ -676,6 +676,7 @@ function kpPress(x) {
   let t = KP.holder.typed || '';
   if (x === 'back') t = t.slice(0, -1);
   else if (x === 'space') { if (t && !t.endsWith(' ')) t += ' '; }
+  else if (x === ',') t = t.replace(/\s+$/, '') + ', ';
   else t += x;
   KP.holder.typed = t.slice(0, 40);
   const d = document.getElementById('kp-display');
@@ -684,7 +685,7 @@ function kpPress(x) {
 const cleanTyped = (raw) => String(raw || '').replace(/[%$]/g, '').replace(/\s*°\s*C?\s*$/i, '').trim(); // a unit typed on a computer keyboard is not an error
 // maths markup as plain text, for the sheet and the own-words log ({3/4} becomes 3/4)
 const mpPart = (x) => (/^([A-Za-z]+|\d+(\.\d+)?)$/.test(x.trim()) ? x.trim() : `(${x.trim()})`); // brackets only where they are needed
-const MP = (s) => String(s == null ? '' : s).replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, (_, a, b) => `${mpPart(a)}/${mpPart(b)}`).replace(/\{(\d+) (\d+)\/(\d+)\}/g, '$1 $2/$3').replace(/\{([^{}/]+)\/([^{}]+)\}/g, '$1/$2').replace(/\*\*/g, '');
+const MP = (s) => String(s == null ? '' : s).replace(/\{nl:[^{}]+\}/g, '(number line)').replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, (_, a, b) => `${mpPart(a)}/${mpPart(b)}`).replace(/\{(\d+) (\d+)\/(\d+)\}/g, '$1 $2/$3').replace(/\{([^{}/]+)\/([^{}]+)\}/g, '$1/$2').replace(/\*\*/g, '');
 function ansPlain(inst) {
   const a = inst.ans;
   if (a.type === 'choice') return MP(a.options[a.answer]);
@@ -750,7 +751,7 @@ function itemHTML(item, ctx) {
   // one question in Your turn, review or the weekly quiz. ctx: { n, from, next: {action, label, link} }
   if (item.type === 'g') {
     const h = item.h, inst = h.inst;
-    let html = `<div class="q-count">${ctx.n}</div>${ctx.from || ''}<div class="q-text">${M(inst.q)}</div>${answerArea(h, 'it-pick')}`;
+    let html = `<div class="q-count">${ctx.n}${inst.ext ? ' <span class="badge ext">Extended</span>' : ''}</div>${ctx.from || ''}<div class="q-text">${M(inst.q)}</div>${answerArea(h, 'it-pick')}`;
     if (!h.res) { if (inst.ans.type !== 'choice') bindKP(h, G.keypad(inst.ans), () => submitItem(item, h.typed)); return html; }
     const ok = h.res.ok;
     html += `<div class="why"><b class="${ok ? 'ok' : 'bad'}">${ok ? 'Right.' : 'Not quite.'}</b> ${ok ? '' : `${h.res.msg ? esc(h.res.msg) + ' ' : ''}The answer is ${ansText(inst)}.`}</div>`;
@@ -778,7 +779,7 @@ const itemAnswered = (item) => (item.type === 'g' ? !!item.h.res : item.picked !
    she uses the panel; the next time that question (or skill) comes up on a later day, S.followups records whether
    she got it right, so Progress and the sheet can show which kind of help is working for her. */
 let CUR_UI = null, CUR_Q = null, CUR_RENDER = null; // the panel on screen, its question, and how to redraw that screen
-const plain = (h) => String(h || '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const plain = (h) => String(h || '').replace(/<span class="dg nlq">[\s\S]*?<\/span>/g, '(number line)').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 const missRec = (id) => (S.misses || []).find((x) => x.id === id);
 function startMiss(key, where, lesson, guessed) {
   const m = { id: uid(), t: Date.now(), date: today(), key, lesson, where };
@@ -1170,9 +1171,9 @@ function workedHTML(lesson) {
       input = `<div class="why"><b class="bad">Not quite.</b> It is ${M(G.showVal(st.v, st.type))}. Look at the step again and see where that comes from.</div>
         <div class="step-nav"><button class="btn" data-action="f-cont">Carry on →</button></div>`;
     } else {
-      const ansLike = st.type === 'text' && inst.ans.type === 'choice' ? inst.ans : { type: st.type || 'num', v: st.v, n: inst.ans.n, form: st.form };
+      const ansLike = st.type === 'text' && inst.ans.type === 'choice' ? inst.ans : { type: st.type || 'num', v: st.v, n: inst.ans.n, form: st.form, dp: st.dp, simplest: st.simplest, sf3: st.sf3 };
       f.h = f.h && f.h.j === cur ? f.h : { j: cur, inst: { ans: ansLike, traps: [] }, typed: '' };
-      input = `${f.tries ? '<div class="nearly small"><b>Not quite.</b> Have another look at the step and try again.</div>' : ''}${answerArea(f.h, 'f-pick', { label: 'Check this step' })}`;
+      input = `${f.tries ? `<div class="nearly small"><b>Not quite.</b> ${f.msg ? esc(f.msg) + ' ' : ''}Have another look at the step and try again.</div>` : ''}${answerArea(f.h, 'f-pick', { label: 'Check this step' })}`;
       if (ansLike.type !== 'choice') bindKP(f.h, G.keypad(ansLike), () => submitBlank());
     }
   }
@@ -1187,17 +1188,17 @@ function workedHTML(lesson) {
 function submitBlank() {
   const w = RUN.worked[RUN.wi], f = w.fin, st = f.inst.steps[f.blanks[f.k]];
   const h = f.h;
-  let ok;
+  let ok, msg = '';
   if (h.inst.ans.type === 'choice') ok = h.inst.ans.options[Number(h.pick)] === st.v;
   else {
     const res = G.check(h.inst.ans, cleanTyped(h.typed));
     if (res.empty) return toast('Type an answer first.');
     if (res.nearly) { toast(res.msg || 'Nearly. Check the form of your answer.'); return; }
-    ok = res.ok;
+    ok = res.ok; msg = res.msg || ''; // the reason, such as "One number does not belong in the list", shown with "Not quite"
   }
-  if (ok) { f.filled[f.blanks[f.k]] = 'ok'; f.k++; f.tries = 0; f.h = null; }
+  if (ok) { f.filled[f.blanks[f.k]] = 'ok'; f.k++; f.tries = 0; f.msg = ''; f.h = null; }
   else if (f.tries >= 1) f.reveal = true; // second miss on this step: show it, and wait for her tap
-  else { f.tries = 1; h.typed = ''; h.pick = undefined; }
+  else { f.tries = 1; f.msg = msg; h.typed = ''; h.pick = undefined; }
   renderLesson(LESSONS[RUN.id]);
 }
 function turnHTML(lesson) {
@@ -1568,7 +1569,7 @@ function renderTest() {
     const list = test[r.stage], x = list[r.i], inst = x.h.inst, choice = inst.ans.type === 'choice';
     const last = r.i + 1 === list.length, label = last ? (r.stage === 'a' && nB ? 'Go to Section B →' : nP ? 'Go to the paper questions →' : 'Finish →') : 'Next →';
     app().innerHTML = head + `<div class="step-label">${r.stage === 'a' ? 'Section A · no calculator' : 'Section B · calculator allowed'}</div>
-      <div class="q-count">Question ${(r.stage === 'a' ? 0 : nA) + r.i + 1} <span class="marks">[1]</span></div>
+      <div class="q-count">Question ${(r.stage === 'a' ? 0 : nA) + r.i + 1} <span class="marks">[1]</span>${inst.ext ? ' <span class="badge ext">Extended</span>' : ''}</div>
       <div class="q-text">${M(inst.q)}</div>
       ${answerArea(x.h, 'tq-pick', { select: true, label })}
       <div class="step-nav">${r.i > 0 || (r.stage === 'b' && nA) ? '<button class="btn ghost" data-action="test-back">Back</button>' : ''}${choice ? `<button class="btn" data-action="test-next">${label}</button>` : ''}</div>

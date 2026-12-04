@@ -291,6 +291,9 @@ figure.dg figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; te
 .dg .arrow { fill: none; stroke: var(--ink); stroke-width: 1.8; }
 .dg .ah { fill: var(--ink); stroke: none; }
 .dg .dot { fill: var(--ink); stroke: none; }
+.dg .hole { fill: var(--panel); stroke: var(--ink); stroke-width: 2; }
+.nlq { display: block; margin: 10px 0 2px; }
+.nlq svg { display: block; width: 100%; max-width: 380px; height: auto; }
 .dg .f-green { fill: var(--f-green); } .dg .f-blue { fill: var(--f-blue); } .dg .f-orange { fill: var(--f-orange); }
 .dg .f-yellow { fill: var(--f-yellow); } .dg .f-red { fill: var(--f-red); } .dg .f-purple { fill: var(--f-purple); } .dg .f-grey { fill: var(--f-grey); }
 .dg .lbl { fill: var(--ink); font: 15px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -319,6 +322,7 @@ body.in-run .toast, body.parent .toast { bottom: calc(20px + env(safe-area-inset
 .fr > span:first-child { border-bottom: 1.5px solid currentColor; padding: 0 .15em; }
 .fr > span:last-child { padding: 0 .15em; }
 .mx { white-space: nowrap; }
+.eqf { white-space: nowrap; } /* "= fraction" stays on one line; a no-break space keeps the letter before it */
 .q-text .fr, .opt .fr { font-size: .9em; }
 /* worked steps */
 .card.worked { margin-top: 12px; border-left: 4px solid var(--accent); }

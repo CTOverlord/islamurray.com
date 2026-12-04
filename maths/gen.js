@@ -497,8 +497,8 @@
   } });
 
   def('pct-change', { title: 'Percentage increase and decrease (no calculator)', calc: false, make(r) {
-    const P = r.pick([10, 20, 25, 30, 15, 5, 40, 35]), N = r.int(3, 40) * 20, x = P * N / 100, up = r.chance(0.4);
-    const item = r.pick(['pair of ski goggles', 'helmet', 'jacket', 'pair of boots', 'backpack', 'pair of skis']);
+    const [item, lo, hi] = r.pick([['pair of ski goggles', 3, 12], ['helmet', 4, 15], ['jacket', 5, 30], ['pair of boots', 5, 25], ['backpack', 3, 15], ['pair of skis', 12, 40]]); // in $20s, each at a believable price
+    const P = r.pick([10, 20, 25, 30, 15, 5, 40, 35]), N = r.int(lo, hi) * 20, x = P * N / 100, up = r.chance(0.4);
     const q = up ? `A shop buys a ${item} for $${N} and sells it for ${P}% more. What is the selling price?`
       : `A ${item} usually costs $${N}. In a sale the price is reduced by ${P}%. What is the sale price?`;
     const res = up ? N + x : N - x;
@@ -914,8 +914,8 @@
     const kind = r.pick(['price', 'price', 'people', 'snow']), K = 100 + (up ? P : -P), m = K / 100;
     let N, q, money = false, unit = '';
     if (kind === 'price') {
-      N = r.int(24, 480); money = true;
-      const item = r.pick(['ski jacket', 'helmet', 'pair of goggles', 'season pass', 'pair of skis', 'backpack']);
+      const [item, lo, hi] = r.pick([['ski jacket', 120, 480], ['helmet', 60, 300], ['pair of goggles', 40, 240], ['season pass', 400, 900], ['pair of skis', 250, 800], ['backpack', 40, 300]]); // each at a believable price
+      N = r.int(lo, hi); money = true;
       q = up ? `A ${item} cost $${N} last year. This year the price has gone up by ${P}%. Find this year's price.` : `A ${item} costs $${N}. In a sale it is ${P}% off. Find the sale price.`;
     } else if (kind === 'people') {
       const step = 100 / gcd(K, 100); N = step * r.int(Math.ceil(800 / step), Math.floor(9000 / step));
@@ -939,7 +939,7 @@
     const up = r.chance(0.5), kind = r.pick(['price', 'members', 'time']);
     const P = r.pick(kind === 'time' ? [4, 5, 6, 8, 10, 12, 15, 16, 20] : up ? [4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 35, 40, 60] : [4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 35, 40, 45]);
     const K = 100 + (up ? P : -P), mult = 100 / gcd(P, 100); // the original a multiple of this makes the change, and so the new amount, whole
-    const range = kind === 'price' ? [40, 600] : kind === 'members' ? [60, 900] : [20, 240];
+    const range = kind === 'price' ? (up ? [300, 900] : [200, 800]) : kind === 'members' ? [60, 900] : [20, 240]; // price: a season pass going up, a pair of skis going down
     const lo = Math.max(1, Math.ceil(range[0] / mult)), hi = Math.max(lo, Math.floor(range[1] / mult));
     const N = mult * r.int(lo, hi), diff = N * P / 100, M = up ? N + diff : N - diff;
     let q, $ = '', U = '';
@@ -1182,11 +1182,662 @@
   } });
 
   /* =========================================================================================
+     N10 Simple and compound interest (C1.13.4), N11 Reverse percentages (E1.13.5, Extended)
+     ========================================================================================= */
+  // exact P × (k ÷ 1000)ⁿ for whole P and k, as a BigInt top and bottom, so rounding is never a floating-point accident
+  const growth = (P, k, n) => [BigInt(P) * BigInt(k) ** BigInt(n), 1000n ** BigInt(n)];
+  const roundTo = (num, den, dp) => { // num ÷ den rounded half up to dp decimal places (num, den not negative)
+    const s = 10n ** BigInt(dp), q = num * s, c = q / den + ((q % den) * 2n >= den ? 1n : 0n);
+    return Number(c) / Number(s);
+  };
+  const calcShow = (num, den) => { // what a calculator shows: up to 6 decimal places, then ... if there are more
+    const t = (num * 1000000n) / den;
+    return decStr(Number(t), -6) + ((num * 1000000n) % den === 0n ? '' : '...');
+  };
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+  def('int-simple', { title: 'Simple interest', calc: true, make(r) {
+    const kind = r.pick(['interest', 'interest', 'total', 'years', 'rate']), who = r.pick(NAMES);
+    const R = kind === 'rate' ? r.pick([2, 3, 4, 5, 6, 2.5, 3.5]) : r.pick([2, 3, 4, 5, 6, 1.5, 2.5, 3.5, 4.5]);
+    const P = 100 * r.int(5, 90), n = r.int(2, kind === 'years' ? 12 : 8), Rt = Math.round(10 * R);
+    const Y = P * R / 100, I = n * Y; // one year's interest, and the interest for all n years
+    const [gn, gd] = growth(P, 1000 + Rt, n);
+    const oneYear = stp(`One year's interest is ${fmt(R)}% of $${P}, which is ${fmt(R / 100)} × $${P} = $`, cash(Y));
+    let q, ans, steps, traps = [];
+    if (kind === 'interest' || kind === 'total') {
+      const borrow = kind === 'interest' && r.chance(0.3);
+      q = borrow ? `${who} borrows $${P} at ${fmt(R)}% per year simple interest. How much interest is paid over ${n} years?`
+        : kind === 'interest' ? `${who} puts $${P} in a savings account that pays ${fmt(R)}% per year simple interest. How much interest will ${who} earn in ${n} years?`
+          : `${who} invests $${P} at ${fmt(R)}% per year simple interest. How much will the investment be worth after ${n} years?`;
+      steps = [oneYear, stp(`Over ${n} years that is ${n} × $${cash(Y)} = $`, cash(I))];
+      if (kind === 'interest') {
+        ans = cash(I);
+        traps = [{ v: cash(P + I), msg: `That is the total, the $${P} plus the interest. The question asks for the interest only.` },
+          { v: cash(Y), msg: `That is the interest for one year. Multiply by ${n} for ${n} years.` },
+          { v: cash(roundTo(gn - BigInt(P) * gd, gd, 2)), msg: 'That is compound interest. Simple interest is the same every year, because it is always worked out on the starting amount.' },
+          { v: cash(P * R * n), msg: `Change ${fmt(R)}% to a decimal first, so ${fmt(R)} ÷ 100 = ${fmt(R / 100)}.` }];
+      } else {
+        ans = cash(P + I);
+        steps.push(stp(`The total value is $${P} + $${cash(I)} = $`, cash(P + I)));
+        traps = [{ v: cash(I), msg: `That is the interest. Add it to the $${P} invested at the start.` },
+          { v: cash(P + Y), msg: `That is the value after one year. Interest is added every year for ${n} years.` },
+          { v: cash(roundTo(gn, gd, 2)), msg: 'That is compound interest. Simple interest is the same every year, because it is always worked out on the starting amount.' }];
+      }
+      return { p: { kind, P, R, n }, q, ans: { type: 'num', v: ans, money: true }, steps, traps: uniq(ans, traps) };
+    }
+    if (kind === 'years') {
+      q = `${who} invests $${P} at ${fmt(R)}% per year simple interest. How many years will it take to earn $${cash(I)} in interest?`;
+      steps = [oneYear, stp(`The number of years is $${cash(I)} ÷ $${cash(Y)} = `, fmt(n), null, { a: ' years' })];
+      if (Number.isInteger(I / R) && I / R !== n) traps.push({ v: fmt(I / R), msg: `Divide the interest by one year's interest in dollars ($${cash(Y)}), not by the rate.` });
+      return { p: { kind, P, R, n }, q, ans: { type: 'num', v: fmt(n), unit: 'years' }, steps, traps: uniq(fmt(n), traps) };
+    }
+    q = `${who} invests $${P} for ${n} years at simple interest, and earns $${cash(I)} in interest. What was the rate of interest per year?`;
+    steps = [stp(`The interest for one year is $${cash(I)} ÷ ${n} = $`, cash(Y)), stp(`As a percentage of $${P}, that is ${cash(Y)} ÷ ${P} × 100 = `, fmt(R), null, { a: '%' })];
+    traps = [{ v: fmt(R * n), msg: `That is the percentage for all ${n} years together. Divide by ${n} for one year.` },
+      { v: fmt(R / 100), msg: 'That is the rate as a decimal. Multiply by 100 to make it a percentage.' }];
+    return { p: { kind, P, R, n }, q, ans: { type: 'num', v: fmt(R), unit: '%' }, steps, traps: uniq(fmt(R), traps) };
+  } });
+
+  def('int-compound', { title: 'Compound interest and depreciation', calc: true, make(r) {
+    const kind = r.pick(['value', 'value', 'interest', 'dep', 'dep']), who = r.pick(NAMES), dep = kind === 'dep';
+    let R, n, P, q, item;
+    if (dep) {
+      R = r.pick([5, 8, 10, 12, 15, 18, 20, 25]); n = r.int(2, R >= 20 ? 3 : 5);
+      const it = r.pick([['car', 1000, 12, 60], ['motorbike', 500, 10, 40], ['laptop', 50, 24, 60], ['tractor', 1000, 40, 95], ['ski boat', 1000, 20, 80]]);
+      item = it[0]; P = it[1] * r.int(it[2], it[3]);
+      q = `A ${item} is bought for $${P}. Its value goes down by ${R}% each year. Find its value after ${n} years. Give your answer to the nearest dollar.`;
+    } else {
+      R = r.pick([2, 3, 4, 5, 6, 2.5, 3.5, 4.5]); n = r.int(2, 6); P = 50 * r.int(10, 400);
+      q = kind === 'value' ? `${who} invests $${P} at ${fmt(R)}% per year compound interest. Find the value of the investment after ${n} years. Give your answer to the nearest cent.`
+        : `${who} invests $${P} at ${fmt(R)}% per year compound interest. How much interest will ${who} have earned after ${n} years? Give your answer to the nearest cent.`;
+    }
+    const Rt = Math.round(10 * R), k = dep ? 1000 - Rt : 1000 + Rt, m = k / 1000, dp = dep ? 0 : 2;
+    const [gn, gd] = growth(P, k, n), V = roundTo(gn, gd, dp), Iv = roundTo(gn - BigInt(P) * gd, gd, 2);
+    const money = (x) => (dep ? fmt(x) : cash(x)), pow = `× ${fmt(m)}${sup(n)}`;
+    const steps = [stp(dep ? `A decrease of ${R}% a year means multiplying by 1 ${MI} ${fmt(R / 100)} = ` : `An increase of ${fmt(R)}% a year means multiplying by 1 + ${fmt(R / 100)} = `, fmt(m)),
+      { t: `After ${n} years the value is $${P} × ${fmt(m)}${sup(n)} = $${calcShow(gn, gd)}` },
+      stp(dep ? 'To the nearest dollar, that is $' : 'To the nearest cent, that is $', money(V), null, { dp })];
+    let ans = money(V);
+    const traps = [];
+    const simple = roundTo(BigInt(P) * BigInt(1000 + (dep ? -1 : 1) * n * Rt), 1000n, dp); // simple interest, or the same amount off every year
+    if (kind === 'interest') {
+      ans = cash(Iv);
+      steps.push(stp(`The interest earned is $${cash(V)} ${MI} $${P} = $`, cash(Iv), null, { dp: 2 }));
+      traps.push({ v: cash(V), msg: `That is the total value. Take away the $${P} invested to find the interest.` },
+        { v: cash(simple - P), msg: `That is simple interest, the same amount every year. Compound interest is worked out on the new total each year, so use the power: ${pow}.` },
+        { v: cash(roundTo(BigInt(P * k * n), 1000n, 2) - P), msg: `Multiplying by ${n} is not the same as ${n} years of growth. Raise the multiplier to the power ${n}: ${pow}.` });
+    } else if (kind === 'value') {
+      traps.push({ v: cash(Iv), msg: 'That is the interest earned. The question asks for the value of the investment.' },
+        { v: cash(simple), msg: `That is simple interest, the same amount every year. Compound interest is worked out on the new total each year, so use the power: ${pow}.` },
+        { v: cash(roundTo(BigInt(P * k * n), 1000n, 2)), msg: `Multiplying by ${n} is not the same as ${n} years of growth. Raise the multiplier to the power ${n}: ${pow}.` });
+    } else {
+      traps.push({ v: fmt(simple), msg: `That takes ${R}% of the price when new off every year. Each year the ${item} loses ${R}% of what it was worth at the start of that year, so use the power: ${pow}.` },
+        { v: fmt(roundTo(...growth(P, 1000 + Rt, n), 0)), msg: `The value goes DOWN, so the multiplier is less than 1: ${fmt(m)}.` });
+    }
+    if (R < 10) { // the classic slip: 4% read as 0.4
+      const k2 = dep ? 1000 - 100 * R : 1000 + 100 * R;
+      if (k2 > 0 && Number.isInteger(k2)) {
+        const W = roundTo(...growth(P, k2, n), dp);
+        traps.push({ v: kind === 'interest' ? cash(W - P) : money(W), msg: `${fmt(R)}% is ${fmt(R / 100)} as a decimal, so the multiplier is ${fmt(m)}, not ${fmt(k2 / 1000)}.` });
+      }
+    }
+    return { p: { kind, P, R, n }, q, ans: { type: 'num', v: ans, money: true, dp }, steps, traps: uniq(ans, traps) };
+  } });
+
+  def('pct-reverse', { title: 'Reverse percentages', calc: true, ext: true, make(r) {
+    const kind = r.pick(['pay', 'profit', 'gst', 'crowd', 'sale', 'sale', 'value']), who = r.pick(NAMES);
+    const up = kind === 'pay' || kind === 'profit' || kind === 'gst' || (kind === 'crowd' && r.chance(0.5));
+    const P = kind === 'gst' ? 15 : r.pick({ pay: [2, 3, 4, 5, 6, 8, 10, 12], profit: [10, 15, 20, 25, 30, 40, 50, 60], crowd: [4, 5, 6, 8, 10, 12, 15, 20, 25],
+      sale: [10, 15, 20, 25, 30, 35, 40, 50], value: [10, 12, 15, 20, 25, 30] }[kind]);
+    const K = up ? 100 + P : 100 - P, m = K / 100, step = 100 / gcd(K, 100);
+    const it = r.pick({ profit: [['surfboard', 300, 900], ['snowboard', 250, 800], ['guitar', 150, 900], ['tent', 100, 700], ['mountain bike', 400, 900]],
+      gst: [['ski jacket', 150, 600], ['helmet', 60, 300], ['backpack', 40, 300], ['drone', 200, 900], ['tent', 100, 700]],
+      sale: [['ski jacket', 120, 600], ['pair of skis', 250, 800], ['tent', 80, 700], ['sleeping bag', 60, 400], ['backpack', 40, 300], ['watch', 50, 800]] }[kind] || [[]]); // each item at a believable price
+    const range = it.length ? [it[1], it[2]] : { pay: [400, 1600], crowd: [500, 9000], value: [300, 3000] }[kind];
+    const O = step * r.int(Math.ceil(range[0] / step), Math.floor(range[1] / step)), N = O * K / 100; // the original, and the amount after the change
+    const money = kind !== 'crowd', $ = money ? '$' : '', show = (x) => (money ? cash(x) : fmt(x));
+    let q;
+    if (kind === 'pay') q = `After ${P === 8 || P === 11 || P === 18 ? 'an' : 'a'} ${P}% pay rise, ${who} earns $${N} a week. How much did ${who} earn a week before the pay rise?`;
+    else if (kind === 'profit') q = `A shop sells a ${it[0]} for $${N}, making a ${P}% profit on the price it paid. How much did the shop pay for the ${it[0]}?`;
+    else if (kind === 'gst') q = `A ${it[0]} costs $${N}, including GST at 15%. What is its price without GST?`;
+    else if (kind === 'crowd') q = `The crowd at a ${r.pick(['summer festival', 'rugby match', 'school gala', 'cricket final'])} went ${up ? 'up' : 'down'} by ${P}% this year, to ${N} people. How many people came last year?`;
+    else if (kind === 'sale') q = `In a sale, everything is ${P}% off. A ${it[0]} costs $${N} in the sale. What was its price before the sale?`;
+    else q = `A ${r.pick(['phone', 'laptop', 'drone', 'camera'])} lost ${P}% of its value in its first year. It is now worth $${N}. How much was it worth when it was new?`;
+    const steps = [stp(up ? `An increase of ${P}% makes the new amount ${K}% of the original, so the multiplier is ${K} ÷ 100 = ` : `A decrease of ${P}% leaves ${K}% of the original, so the multiplier is ${K} ÷ 100 = `, fmt(m)),
+      stp(`New amount = original × ${fmt(m)}, so the original is ${$}${N} ÷ ${fmt(m)} = ${$}`, fmt(O))];
+    const traps = [{ v: show(N * (up ? 100 - P : 100 + P) / 100), msg: `The ${P}% is a percentage of the ORIGINAL amount, not of ${$}${N}. Divide by the multiplier, ${fmt(m)}.` },
+      { v: show(N * m), msg: `Multiplying by ${fmt(m)} goes forwards, from the original to the new amount. To go back, divide by ${fmt(m)}.` }];
+    const ans = fmt(O);
+    return { p: { kind, P, O }, q, ans: money ? { type: 'num', v: ans, money: true } : { type: 'num', v: ans }, steps, traps: uniq(ans, traps) };
+  } });
+
+  /* =========================================================================================
+     A05 Writing expressions and equations, A06 Linear equations, including fractions (C2.5)
+     ========================================================================================= */
+  def('alg-write', { title: 'Writing expressions', calc: false, make(r) {
+    const kind = r.pick(['more', 'less', 'times-plus', 'plus-times', 'cost', 'perim', 'ages', 'consec']);
+    const v = r.pick(['n', 'x', 'y', 'm', 'p', 'k']);
+    let q, ans, form = 'simplified', steps, traps;
+    const last = (t, a) => stp(t, a, 'expr', form ? { form } : {});
+    if (kind === 'more') {
+      const k = r.int(2, 20); q = `Write an expression for the number that is ${k} more than ${v}.`; ans = `${v} + ${k}`;
+      steps = [{ t: `"More than" means add ${k} to ${v}.` }, last('So the expression is ', ans)];
+      traps = [{ v: `${k}${v}`, msg: `${k}${v} means ${k} × ${v}. ${k} more than ${v} means ${v} + ${k}.` }];
+    } else if (kind === 'less') {
+      const k = r.int(2, 20); q = `Write an expression for the number that is ${k} less than ${v}.`; ans = `${v} ${MI} ${k}`;
+      steps = [{ t: `"Less than" means take ${k} away from ${v}, so ${v} comes first.` }, last('So the expression is ', ans)];
+      traps = [{ v: `${k} ${MI} ${v}`, msg: `Order matters when you take away. ${k} less than ${v} starts with ${v}, then takes ${k} away: ${v} ${MI} ${k}.` }];
+    } else if (kind === 'times-plus') {
+      const a = r.int(2, 9), b = r.int(1, 15); q = `Multiply ${v} by ${a}, then add ${b}. Write an expression for the result.`; ans = `${a}${v} + ${b}`;
+      steps = [{ t: `Multiplying ${v} by ${a} gives ${a}${v}.` }, last(`Then add ${b}, which gives `, ans)];
+      traps = [{ v: `${a}(${v} + ${b})`, msg: `The ${a} only multiplies ${v}, because you add ${b} afterwards. No bracket is needed: ${ans}.` }];
+    } else if (kind === 'plus-times') {
+      const a = r.int(2, 9), b = r.int(1, 12); form = null;
+      q = `Add ${b} to ${v}, then multiply the result by ${a}. Write an expression for the result.`; ans = `${a}(${v} + ${b})`;
+      steps = [{ t: `Adding ${b} to ${v} gives ${v} + ${b}.` }, last(`All of that is multiplied by ${a}, so it needs a bracket: `, ans)];
+      traps = [{ v: `${a}${v} + ${b}`, msg: `The ${a} multiplies the whole of ${v} + ${b}, so it needs a bracket: ${a}(${v} + ${b}).` }];
+    } else if (kind === 'cost') {
+      const a = r.int(2, 9), b = r.intEx(2, 9, [a]), it = r.pick([['pens', 'pencils'], ['adult tickets', 'child tickets'], ['coffees', 'muffins'], ['ski passes', 'lift rides']]);
+      q = `${cap(it[0])} cost $${a} each and ${it[1]} cost $${b} each. Write an expression for the cost, in dollars, of x ${it[0]} and y ${it[1]}.`; ans = `${a}x + ${b}y`;
+      steps = [{ t: `x ${it[0]} at $${a} each cost ${a}x dollars, and y ${it[1]} at $${b} each cost ${b}y dollars.` }, last('Add them: ', ans)];
+      traps = [{ v: `${b}x + ${a}y`, msg: `Each of the ${it[0]} costs $${a}, so x of them cost ${a}x dollars.` },
+        { v: `${a + b}xy`, msg: `${a}x and ${b}y are not like terms (x and y stand for different things), so they cannot be joined: ${ans}.` }];
+    } else if (kind === 'perim') {
+      const w = r.int(2, 15), L = r.pick(['x', 'y', 'a']);
+      q = `A rectangle is ${L} cm long and ${w} cm wide. Write an expression for its perimeter, in cm.`; ans = `2${L} + ${2 * w}`;
+      steps = [{ t: `The perimeter is all four sides: ${L} + ${w} + ${L} + ${w}.` }, last('Collect the like terms: ', ans)];
+      traps = [{ v: `${L} + ${w}`, msg: 'That is only two of the four sides. The perimeter goes all the way round.' },
+        { v: `${w}${L}`, msg: `${w}${L} is the area (length × width). The perimeter adds up the four sides.` }];
+    } else if (kind === 'ages') {
+      const [A, B] = r.sample(NAMES, 2), k = r.int(2, 12);
+      q = `${A} is ${v} years old. ${B} is ${k} years older than ${A}. Write an expression for the total of their ages.`; ans = `2${v} + ${k}`;
+      steps = [{ t: `${B} is ${v} + ${k} years old.` }, last(`Add the two ages, ${v} + ${v} + ${k}, which gives `, ans)];
+      traps = [{ v: `${v} + ${k}`, msg: `That is ${B}'s age. Add ${A}'s age, ${v}, as well.` }];
+    } else {
+      q = `${v} is a whole number. Write an expression for the total of ${v} and the next two whole numbers.`; ans = `3${v} + 3`;
+      steps = [{ t: `The next two whole numbers are ${v} + 1 and ${v} + 2.` }, last(`Add all three, ${v} + ${v} + 1 + ${v} + 2, which gives `, ans)];
+      traps = [{ v: `3${v}`, msg: `The next numbers are ${v} + 1 and ${v} + 2, so there is 1 + 2 = 3 to add as well.` },
+        { v: `${v} + 3`, msg: `There are three numbers and each one includes ${v}, so that is 3${v}, plus 3.` }];
+    }
+    return { p: { kind, v }, q, ans: form ? { type: 'expr', v: ans, form } : { type: 'expr', v: ans }, steps, traps: uniq(ans, traps) };
+  } });
+
+  def('eq-word', { title: 'Forming and solving equations', calc: false, make(r) {
+    const kind = r.pick(['think', 'think', 'tri', 'rect', 'share', 'consec', 'ages']);
+    const [A, B] = r.sample(NAMES, 2);
+    let q, x, ans, steps, traps = [];
+    const whole = (f) => f[1] === 1;
+    if (kind === 'think') {
+      const a = r.int(2, 9), plus = r.chance(0.6), b = r.int(1, 30); x = r.int(2, 20);
+      const B2 = plus ? b : Math.min(b, a * x - 1), c = plus ? a * x + B2 : a * x - B2;
+      q = `I think of a number. I multiply it by ${a}, then ${plus ? 'add' : 'subtract'} ${B2}. The answer is ${c}. What was my number?`;
+      steps = [{ t: `Call the number n. The equation is: ${a}n ${plus ? '+' : MI} ${B2} = ${c}` },
+        stp(`${plus ? `Subtract ${B2} from` : `Add ${B2} to`} both sides: ${a}n = `, fmt(a * x)), stp(`Divide both sides by ${a}: n = `, fmt(x))];
+      ans = { type: 'num', v: fmt(x), eq: 'n' };
+      const f1 = F(plus ? c - a * B2 : c + a * B2, a), f2 = F(plus ? c + B2 : c - B2, a); // divided first; or undid the + or − the wrong way
+      if (whole(f1)) traps.push({ v: fv(f1), msg: `Undo the steps in reverse order: ${plus ? 'subtract' : 'add'} ${B2} first, then divide by ${a}.` });
+      traps.push({ v: fv(f2), msg: `To undo ${plus ? 'adding' : 'subtracting'} ${B2}, ${plus ? 'subtract' : 'add'} ${B2}.` });
+    } else if (kind === 'tri') {
+      const b = r.int(2, 4); x = r.int(Math.ceil(120 / (b + 2)), Math.floor(175 / (b + 2)));
+      const a = 180 - (b + 2) * x;
+      q = `The angles of a triangle are x°, (x + ${a})° and ${b}x°. Find the value of x.`;
+      steps = [{ t: `The angles in a triangle add up to 180°, so: x + x + ${a} + ${b}x = 180` }, { t: `Collect like terms: ${b + 2}x + ${a} = 180` },
+        stp(`Subtract ${a} from both sides: ${b + 2}x = `, fmt(180 - a)), stp(`Divide both sides by ${b + 2}: x = `, fmt(x))];
+      ans = { type: 'num', v: fmt(x), eq: 'x' };
+      const f1 = F(360 - a, b + 2), f2 = F(180 - a, b + 1);
+      if (whole(f1)) traps.push({ v: fv(f1), msg: 'The angles in a triangle add up to 180°, not 360°.' });
+      if (whole(f2)) traps.push({ v: fv(f2), msg: `The second angle is x + ${a}, so it has an x in it too. Altogether there are ${b + 2} lots of x.` });
+    } else if (kind === 'rect') {
+      const a = r.int(1, 12); x = r.int(2, 20);
+      const P = 4 * x + 2 * a;
+      q = `A rectangle is (x + ${a}) cm long and x cm wide. Its perimeter is ${P} cm. Find the value of x.`;
+      steps = [{ t: `The perimeter is two lengths and two widths, so: 2(x + ${a}) + 2x = ${P}` }, { t: `Expand and collect like terms: 4x + ${2 * a} = ${P}` },
+        stp(`Subtract ${2 * a} from both sides: 4x = `, fmt(4 * x)), stp('Divide both sides by 4: x = ', fmt(x))];
+      ans = { type: 'num', v: fmt(x), eq: 'x' };
+      const f1 = F(P - a, 2), f2 = F(P - a, 4);
+      if (whole(f1)) traps.push({ v: fv(f1), msg: 'The perimeter goes all the way round: two lengths and two widths.' });
+      if (whole(f2)) traps.push({ v: fv(f2), msg: `Multiply both terms in the bracket by 2: 2(x + ${a}) = 2x + ${2 * a}.` });
+    } else if (kind === 'share') {
+      const k = r.int(2, 30); x = r.int(5, 60);
+      const T = 2 * x + k;
+      q = `${A} and ${B} share $${T}. ${B} gets $${k} more than ${A}. How much does ${A} get?`;
+      steps = [{ t: `Call ${A}'s share x dollars. ${B} gets x + ${k}, so: x + x + ${k} = ${T}` },
+        stp(`Collect like terms and subtract ${k} from both sides: 2x = `, fmt(2 * x)), stp('Divide both sides by 2: x = ', fmt(x))];
+      ans = { type: 'num', v: fmt(x), money: true };
+      if (T % 2 === 0) traps.push({ v: fmt(T / 2), msg: `Halving gives equal shares, but ${B} gets $${k} more. Take the $${k} off first.` });
+      traps.push({ v: fmt(T - k), msg: `$${T - k} is what the two equal parts make together. Halve it to find ${A}'s share.` },
+        { v: fmt(x + k), msg: `That is ${B}'s share. The question asks for ${A}'s.` });
+    } else if (kind === 'consec') {
+      x = r.int(5, 80);
+      const S = 3 * x + 3;
+      q = `Three consecutive whole numbers add up to ${S}. Find the smallest of the three numbers.`;
+      steps = [{ t: `Call the smallest number n. The next two are n + 1 and n + 2, so: n + n + 1 + n + 2 = ${S}` }, { t: `Collect like terms: 3n + 3 = ${S}` },
+        stp('Subtract 3 from both sides: 3n = ', fmt(3 * x)), stp('Divide both sides by 3: n = ', fmt(x))];
+      ans = { type: 'num', v: fmt(x), eq: 'n' };
+      traps.push({ v: fmt(x + 1), msg: 'That is the middle number. The smallest is one less.' }, { v: fmt(x + 2), msg: 'That is the largest number. The question asks for the smallest.' });
+    } else {
+      const k = r.int(2, 5); x = r.int(3, 20);
+      const d = (k - 1) * x;
+      q = `${A} is ${k === 2 ? 'twice' : `${k} times`} as old as ${B}. ${A} is ${d} years older than ${B}. How old is ${B}?`;
+      steps = [{ t: `Call ${B}'s age x. Then ${A} is ${k}x, and also x + ${d}, so: ${k}x = x + ${d}` }];
+      if (k === 2) steps.push(stp('Subtract x from both sides: x = ', fmt(x)));
+      else steps.push(stp(`Subtract x from both sides: ${k - 1}x = `, fmt(d)), stp(`Divide both sides by ${k - 1}: x = `, fmt(x)));
+      ans = { type: 'num', v: fmt(x), unit: 'years' };
+      if (k !== 2) traps.push({ v: fmt(d), msg: `${d} years is the difference between their ages, not ${B}'s age.` });
+      traps.push({ v: fmt(k * x), msg: `That is ${A}'s age. The question asks for ${B}'s.` });
+      const f1 = F(d, k);
+      if (whole(f1)) traps.push({ v: fv(f1), msg: `${A} is ${k}x and ${B} is x, so the difference is ${expr([[k - 1, 'x']])}, not ${k}x.` });
+    }
+    return { p: { kind, x }, q, ans, steps, traps: uniq(ans.v, traps) };
+  } });
+
+  def('eq-hard', { title: 'Harder linear equations', calc: false, make(r) {
+    const kind = r.pick(['negx', 'brackets2', 'negboth', 'minusbr', 'frac']);
+    const xb = (b) => expr([[1, 'x'], [b, '']]), add = (n, both = 'both sides') => (n > 0 ? `Subtract ${n} from ${both}` : `Add ${-n} to ${both}`);
+    let q, x, steps, traps = [], g = 0, fracAns = null;
+    if (kind === 'negx') {
+      let a, b, c;
+      do { b = r.int(2, 7); x = r.intEx(-5, 10, [0]); a = r.int(5, 40); c = a - b * x; } while ((c === 0 || Math.abs(c) > 40) && g++ < 100);
+      q = `Solve ${a} ${MI} ${b}x = ${fmt(c)}.`;
+      steps = [{ t: `Add ${b}x to both sides, so the x term is positive: ${a} = ${expr([[c, ''], [b, 'x']])}` },
+        stp(`${add(c)}: `, fmt(a - c), null, { a: ` = ${b}x` }), stp(`Divide both sides by ${b}: x = `, fmt(x))];
+      traps.push({ v: fmt(-x), msg: `Watch the sign: ${a} ${MI} ${b}x means ${b}x is taken away. Adding ${b}x to both sides keeps it simple.` });
+    } else if (kind === 'brackets2') {
+      let a, b, c, d;
+      do { c = r.int(2, 5); a = r.int(c + 1, 8); x = r.intEx(-4, 10, [0]); b = r.intEx(-6, 8, [0]); d = ((a - c) * x + a * b) / c; }
+      while ((!Number.isInteger(d) || d === 0 || d === b || Math.abs(d) > 12) && g++ < 400);
+      q = `Solve ${a}(${xb(b)}) = ${c}(${xb(d)}).`;
+      steps = [{ t: `Expand both brackets: ${expr([[a, 'x'], [a * b, '']])} = ${expr([[c, 'x'], [c * d, '']])}` },
+        { t: `Subtract ${c}x from both sides: ${expr([[a - c, 'x'], [a * b, '']])} = ${fmt(c * d)}` },
+        stp(`${add(a * b)}: ${expr([[a - c, 'x']])} = `, fmt(c * d - a * b))];
+      if (a - c > 1) steps.push(stp(`Divide both sides by ${a - c}: x = `, fmt(x)));
+      const f = F(d - b, a - c);
+      if (f[0] !== x * f[1]) traps.push({ v: fv(f), msg: `Multiply every term inside each bracket: ${a}(${xb(b)}) = ${expr([[a, 'x'], [a * b, '']])}.` });
+    } else if (kind === 'negboth') {
+      let a, b, c, d;
+      do { b = r.int(2, 6); c = r.int(2, 6); x = r.intEx(-4, 9, [0]); d = r.intEx(-6, 8, [0]); a = (b + c) * x + c * d; } while ((a <= 0 || a > 60 || a === c * d) && g++ < 400);
+      q = `Solve ${a} ${MI} ${b}x = ${c}(${xb(d)}).`;
+      steps = [{ t: `Expand the bracket: ${a} ${MI} ${b}x = ${expr([[c, 'x'], [c * d, '']])}` }, { t: `Add ${b}x to both sides: ${a} = ${expr([[b + c, 'x'], [c * d, '']])}` },
+        stp(`${add(c * d)}: `, fmt(a - c * d), null, { a: ` = ${b + c}x` }), stp(`Divide both sides by ${b + c}: x = `, fmt(x))];
+      if (b !== c) { const f = F(a - c * d, c - b); if (f[0] !== x * f[1]) traps.push({ v: fv(f), msg: `To move ${MI}${b}x to the other side, ADD ${b}x to both sides.` }); }
+    } else if (kind === 'frac') { // the answer is a fraction, as in the syllabus example 5 − 2x = 3(x + 7)
+      const fr = (n, d) => fv(F(n, d)), small = (n, d) => [2, 3, 4, 5].includes(F(n, d)[1]) && Math.abs(n / d) <= 12;
+      let a, b, c, d, num, den;
+      if (r.chance(0.5)) { // a − bx = c(x + d)
+        do { b = r.int(2, 5); c = r.int(2, 6); d = r.intEx(-6, 9, [0]); a = r.int(2, 30); num = a - c * d; den = b + c; } while (!small(num, den) && g++ < 400);
+        q = `Solve ${a} ${MI} ${b}x = ${c}(${xb(d)}).`;
+        steps = [{ t: `Expand the bracket: ${a} ${MI} ${b}x = ${expr([[c, 'x'], [c * d, '']])}` }, { t: `Add ${b}x to both sides: ${a} = ${expr([[den, 'x'], [c * d, '']])}` },
+          stp(`${add(c * d)}: `, fmt(num), null, { a: ` = ${den}x` })];
+        traps.push({ v: fr(a - d, den), msg: `The ${c} multiplies both terms in the bracket: ${c}(${xb(d)}) = ${expr([[c, 'x'], [c * d, '']])}.` });
+        if (c !== b) traps.push({ v: fr(num, c - b), msg: `${MI}${b}x is taken away, so ADD ${b}x to both sides to move it.` });
+      } else { // ax + b = cx + d
+        do { c = r.int(2, 6); a = r.int(c + 2, 11); b = r.intEx(-9, 12, [0]); d = r.intEx(-9, 15, [0]); num = d - b; den = a - c; } while ((!small(num, den) || b === d) && g++ < 400);
+        q = `Solve ${expr([[a, 'x'], [b, '']])} = ${expr([[c, 'x'], [d, '']])}.`;
+        steps = [{ t: `Subtract ${c}x from both sides: ${expr([[den, 'x'], [b, '']])} = ${fmt(d)}` }, stp(`${add(b)}: ${den}x = `, fmt(num))];
+        traps.push({ v: fr(d + b, den), msg: `To undo ${b > 0 ? `+ ${b}` : `${MI} ${-b}`}, ${b > 0 ? 'subtract' : 'add'} ${Math.abs(b)} on both sides.` },
+          { v: fr(num, a + c), msg: `To move ${c}x to the left, SUBTRACT ${c}x from both sides: ${a}x ${MI} ${c}x = ${den}x.` });
+      }
+      traps.push({ v: fr(den, num), msg: `${den}x = ${fmt(num)}, so x = ${fmt(num)} ÷ ${den}: the number goes on top, not the other way round.` });
+      const xf = F(num, den), dec = xf[0] / xf[1], sf3 = xf[1] === 3;
+      x = fv(xf); fracAns = { simplest: true, sf3 };
+      steps.push(stp(`Divide both sides by ${den}: x = `, x, null, fracAns),
+        { t: sf3 ? `That decimal never ends (${dec < 0 ? MI : ''}${(Math.trunc(Math.abs(dec) * 1000) / 1000).toFixed(3)}...), so give the fraction, or the decimal to 3 significant figures: ${fmt(Number(dec.toPrecision(3)))}.`
+          : `As a decimal, that is ${fmt(dec)}. Either is right.` });
+    } else {
+      let a, c, d, e;
+      do { c = r.int(2, 6); a = r.int(c + 1, 9); x = r.intEx(-4, 12, [0]); d = r.int(1, 9); e = (a - c) * x + c * d; } while ((e === 0 || Math.abs(e) > 60) && g++ < 400);
+      q = `Solve ${a}x ${MI} ${c}(x ${MI} ${d}) = ${fmt(e)}.`;
+      steps = [{ t: `Expand the bracket. ${MI}${c} times ${MI}${d} is +${c * d}, so: ${a}x ${MI} ${c}x + ${c * d} = ${fmt(e)}` },
+        { t: `Collect like terms: ${expr([[a - c, 'x'], [c * d, '']])} = ${fmt(e)}` }, stp(`Subtract ${c * d} from both sides: ${expr([[a - c, 'x']])} = `, fmt(e - c * d))];
+      if (a - c > 1) steps.push(stp(`Divide both sides by ${a - c}: x = `, fmt(x)));
+      const f1 = F(e + c * d, a - c), f2 = F(e + d, a - c);
+      if (f1[0] !== x * f1[1]) traps.push({ v: fv(f1), msg: `A negative times a negative is positive, so ${MI}${c} × (${MI}${d}) = +${c * d}.` });
+      if (f2[0] !== x * f2[1]) traps.push({ v: fv(f2), msg: `The ${MI}${c} multiplies both terms in the bracket, the x and the ${MI}${d}.` });
+    }
+    const xv = fracAns ? x : fmt(x);
+    return { p: { kind, x: xv }, q, ans: { type: 'num', v: xv, eq: 'x', ...(fracAns || {}) }, steps, traps: uniq(xv, traps) };
+  } });
+
+  def('eq-frac', { title: 'Equations with a fraction', calc: false, make(r) {
+    const kind = r.pick(['xa', 'xa', 'top', 'top2', 'coef']);
+    const add = (n) => (n > 0 ? `Subtract ${n} from` : `Add ${-n} to`);
+    let q, x, steps, traps = [], g = 0;
+    if (kind === 'xa') {
+      let a, y, b, plus, c; // c is never 0: with 0 on the right, the two mistakes below give the same number
+      do { a = r.int(2, 9); y = r.intEx(-4, 12, [0]); b = r.int(1, 15); plus = r.chance(0.6); c = plus ? y + b : y - b; } while (c === 0 && g++ < 50);
+      x = a * y;
+      q = `Solve {f:x|${a}} ${plus ? '+' : MI} ${b} = ${fmt(c)}.`;
+      steps = [stp(`${plus ? `Subtract ${b} from` : `Add ${b} to`} both sides: {f:x|${a}} = `, fmt(y)), stp(`Multiply both sides by ${a}: x = `, fmt(x))];
+      traps.push({ v: fmt(plus ? a * c - b : a * c + b), msg: `Get {f:x|${a}} on its own first, then multiply by ${a}. (Or multiply every term by ${a}, the ${b} as well.)` },
+        { v: fmt(y), msg: `That is the value of {f:x|${a}}. Multiply by ${a} to find x.` });
+    } else if (kind === 'top') {
+      let a, c, b;
+      do { a = r.int(2, 9); c = r.intEx(-3, 12, [0]); b = r.intEx(-9, 12, [0]); x = a * c - b; } while (x === 0 && g++ < 100);
+      q = `Solve {f:${expr([[1, 'x'], [b, '']])}|${a}} = ${fmt(c)}.`;
+      steps = [stp(`Multiply both sides by ${a}: ${expr([[1, 'x'], [b, '']])} = `, fmt(a * c)), stp(`${add(b)} both sides: x = `, fmt(x))];
+      traps.push({ v: fmt(c - b), msg: `Multiply both sides by ${a} first, to clear the fraction.` },
+        { v: fmt(a * c + b), msg: `To undo ${b > 0 ? `+ ${b}` : `${MI} ${-b}`}, ${b > 0 ? 'subtract' : 'add'} ${Math.abs(b)}.` });
+    } else if (kind === 'top2') {
+      let a, p, b;
+      do { a = r.int(2, 6); p = r.int(2, 5); x = r.intEx(-3, 10, [0]); b = r.intEx(-9, 9, [0]); } while (((p * x + b) % a !== 0 || p * x + b === 0) && g++ < 400);
+      const c = (p * x + b) / a;
+      q = `Solve {f:${expr([[p, 'x'], [b, '']])}|${a}} = ${fmt(c)}.`;
+      steps = [stp(`Multiply both sides by ${a}: ${expr([[p, 'x'], [b, '']])} = `, fmt(a * c)), stp(`${add(b)} both sides: ${p}x = `, fmt(p * x)), stp(`Divide both sides by ${p}: x = `, fmt(x))];
+      const f1 = F(c - b, p), f2 = F(a * c + b, p);
+      if (f1[0] !== x * f1[1]) traps.push({ v: fv(f1), msg: `Multiply both sides by ${a} first, to clear the fraction.` });
+      if (f2[0] !== x * f2[1]) traps.push({ v: fv(f2), msg: `To undo ${b > 0 ? `+ ${b}` : `${MI} ${-b}`}, ${b > 0 ? 'subtract' : 'add'} ${Math.abs(b)}.` });
+    } else {
+      const a = r.int(2, 9), p = r.intEx(2, 9, [a]), t = a / gcd(a, p);
+      x = t * r.int(1, Math.max(1, Math.floor(60 / t)));
+      const c = p * x / a;
+      q = `Solve {f:${p}x|${a}} = ${fmt(c)}.`;
+      steps = [stp(`Multiply both sides by ${a}: ${p}x = `, fmt(a * c)), stp(`Divide both sides by ${p}: x = `, fmt(x))];
+      const f = F(c * p, a);
+      if (f[0] !== x * f[1]) traps.push({ v: fv(f), msg: `Multiply by the number on the bottom (${a}), then divide by the number on top (${p}).` });
+    }
+    return { p: { kind, x }, q, ans: { type: 'num', v: fmt(x), eq: 'x' }, steps, traps: uniq(fmt(x), traps) };
+  } });
+
+  def('eq-frac2', { title: 'Several fractions, or x on the bottom', calc: false, ext: true, make(r) { // E2.5.3: Extended only
+    const kind = r.pick(['two', 'twobr', 'twobr', 'xden', 'xtop']);
+    const lcm = (a, b) => a * b / gcd(a, b), xb = (b) => expr([[1, 'x'], [b, '']]), add = (n) => (n > 0 ? `Subtract ${n} from both sides` : `Add ${-n} to both sides`);
+    const lcmLine = (a, b, L) => `The lowest common multiple of ${a} and ${b} is ${L}.`;
+    let q, x, steps, traps = [], g = 0;
+    if (kind === 'two') { // x/a ± x/b = c
+      let a, b, L, plus, c;
+      do {
+        [a, b] = r.sample([2, 3, 4, 5, 6], 2); plus = r.chance(0.7); if (!plus && a > b) [a, b] = [b, a];
+        L = lcm(a, b); x = L * r.intEx(-3, 4, [0]); c = plus ? x / a + x / b : x / a - x / b;
+      } while ((c === 0 || L > 15 || Math.abs(c) > 16) && g++ < 100);
+      const A = L / a, B = L / b, k = plus ? A + B : A - B;
+      q = `Solve {f:x|${a}} ${plus ? '+' : MI} {f:x|${b}} = ${fmt(c)}.`;
+      steps = [{ t: `${lcmLine(a, b, L)} Multiply every term by ${L}: ${expr([[A, 'x']])} ${plus ? '+' : MI} ${expr([[B, 'x']])} = ${fmt(L * c)}` },
+        stp(`Collect like terms: ${expr([[k, 'x']])} = `, fmt(L * c))];
+      if (k > 1) steps.push(stp(`Divide both sides by ${k}: x = `, fmt(x)));
+      traps.push({ v: fv(F(c, k)), msg: `Multiply EVERY term by ${L}, the ${fmt(c)} on the right as well.` });
+      if (plus) traps.push({ v: fmt(c * (a + b)), msg: `{f:x|${a}} + {f:x|${b}} is not {f:x|${a + b}}: you cannot add fractions by adding the bottoms. Multiply every term by ${L} instead.` });
+    } else if (kind === 'twobr') { // (x + p)/a ± (x + s)/b = c
+      let a, b, L, plus, p, s, c, A, B, cst;
+      do {
+        [a, b] = r.sample([2, 3, 4, 5, 6], 2); plus = r.chance(0.4); if (!plus && a > b) [a, b] = [b, a];
+        L = lcm(a, b); A = L / a; B = L / b; p = r.intEx(-6, 9, [0]); s = r.intEx(-6, 9, [0]); x = r.intEx(-5, 15, [0, -p, -s]);
+        c = plus ? (x + p) / a + (x + s) / b : (x + p) / a - (x + s) / b; cst = A * p + (plus ? B * s : -B * s);
+      } while ((!Number.isInteger(c) || c === 0 || L > 20 || cst === 0) && g++ < 400);
+      const sg = plus ? 1 : -1, k = A + sg * B, br = (m, e) => (m === 1 ? `(${e})` : `${m}(${e})`);
+      q = `Solve {f:${xb(p)}|${a}} ${plus ? '+' : MI} {f:${xb(s)}|${b}} = ${fmt(c)}.`;
+      steps = [{ t: `${lcmLine(a, b, L)} Multiply every term by ${L}, keeping each top in a bracket: ${br(A, xb(p))} ${plus ? '+' : MI} ${br(B, xb(s))} = ${fmt(L * c)}` },
+        { t: `Expand the brackets: ${expr([[A, 'x'], [A * p, ''], [sg * B, 'x'], [sg * B * s, '']])} = ${fmt(L * c)}` },
+        { t: `Collect like terms: ${expr([[k, 'x'], [cst, '']])} = ${fmt(L * c)}` },
+        stp(`${add(cst)}: ${expr([[k, 'x']])} = `, fmt(L * c - cst))];
+      if (k > 1) steps.push(stp(`Divide both sides by ${k}: x = `, fmt(x)));
+      if (!plus) traps.push({ v: fv(F(L * c - (A * p + B * s), k)), msg: `The minus sign multiplies both terms in the second bracket: ${MI}${br(B, xb(s))} = ${expr([[-B, 'x'], [-B * s, '']])}.` });
+      traps.push({ v: fv(F(c - cst, k)), msg: `Multiply EVERY term by ${L}, the ${fmt(c)} on the right as well.` },
+        { v: fv(F(L * c - (p + sg * s), k)), msg: `Multiply every term inside each bracket, the numbers as well as the x.` });
+    } else if (kind === 'xden') { // k/x = m, or k/(x + p) = m
+      const m = r.int(2, 9), y = r.int(1, 12), p = r.chance(0.6) ? r.intEx(-6, 9, [0, y]) : 0, k = m * y;
+      x = y - p;
+      if (p === 0) {
+        q = `Solve {f:${k}|x} = ${m}.`;
+        steps = [{ t: `Multiply both sides by x: ${k} = ${m}x` }, stp(`Divide both sides by ${m}: x = `, fmt(x))];
+      } else {
+        q = `Solve {f:${k}|${xb(p)}} = ${m}.`;
+        steps = [{ t: `Multiply both sides by (${xb(p)}), keeping it in a bracket: ${k} = ${m}(${xb(p)})` }, { t: `Expand the bracket: ${k} = ${expr([[m, 'x'], [m * p, '']])}` },
+          stp(`${add(m * p)}: `, fmt(k - m * p), null, { a: ` = ${m}x` }), stp(`Divide both sides by ${m}: x = `, fmt(x))];
+        traps.push({ v: fv(F(k - p, m)), msg: `The whole of ${xb(p)} is multiplied by ${m}, so keep it in a bracket: ${m}(${xb(p)}).` });
+      }
+      traps.push({ v: fmt(k * m - p), msg: `x is on the bottom, so multiply both sides by ${p === 0 ? 'x' : `(${xb(p)})`} first, then divide by ${m}.` });
+    } else { // (x + p)/x = m
+      const m = r.int(2, 6);
+      let p; do { x = r.intEx(-6, 9, [0]); p = (m - 1) * x; } while (Math.abs(p) > 30 && g++ < 50);
+      q = `Solve {f:${xb(p)}|x} = ${m}.`;
+      steps = [{ t: `Multiply both sides by x: ${xb(p)} = ${m}x` }];
+      if (m === 2) steps.push(stp('Subtract x from both sides: x = ', fmt(x), null, { a: '' }));
+      else steps.push(stp('Subtract x from both sides: ', fmt(p), null, { a: ` = ${m - 1}x` }), stp(`Divide both sides by ${m - 1}: x = `, fmt(x)));
+      traps.push({ v: fmt(m - p), msg: `Multiply BOTH sides by x: the ${m} on the right becomes ${m}x.` });
+      if (m > 2) traps.push({ v: fv(F(p, m)), msg: `Subtract x from both sides first: ${m}x ${MI} x = ${m - 1}x, so divide by ${m - 1}.` });
+    }
+    return { p: { kind, x }, q, ans: { type: 'num', v: fmt(x), eq: 'x' }, steps, traps: uniq(fmt(x), traps) };
+  } });
+
+  /* =========================================================================================
+     N12 Inverse proportion (C1.11), A07 Simultaneous equations, A08 Changing the subject (C2.5), A09 Inequalities (C2.6)
+     ========================================================================================= */
+  def('prop-inverse', { title: 'Inverse proportion', calc: false, make(r) {
+    const kind = r.pick(['groom', 'paint', 'food', 'prize', 'hose', 'drive', 'needed', 'needed']);
+    if (kind === 'needed') { // working backwards: the people needed to finish in time, always rounded UP
+      const [task, unit] = r.pick([['paint the fences around a sports ground', 'hours'], ['clear the snow from a car park', 'hours'], ['plant the trees in a new reserve', 'days'],
+        ['pick all the apples in an orchard', 'days'], ['build a new walking track', 'days']]);
+      let N, T, H, g = 0;
+      do { N = r.int(2, 8); T = r.int(5, 20); H = r.int(2, T - 1); } while (((N * T) % H === 0 || (N * T * 100) % H !== 0 || Math.ceil(N * T / H) > 30) && g++ < 400);
+      const NT = N * T, need = NT / H, up = Math.ceil(need), down = Math.floor(need);
+      const q = `It takes ${N} people ${T} ${unit} to ${task}. The job must be finished within ${H} ${unit}. How many people are needed, all working at the same rate?`;
+      const steps = [stp(`The job is ${N} × ${T} = `, fmt(NT), null, { a: ` ${unit} of work` }),
+        stp(`In ${H} ${unit} that needs ${NT} ÷ ${H} = `, fmt(need), null, { a: ' people' }),
+        { t: `You cannot have part of a person, and ${down} people would only do ${down} × ${H} = ${down * H} ${unit} of work, less than ${NT}. So round up.` },
+        stp('The number of people needed is ', fmt(up))];
+      const traps = [{ v: fmt(need), msg: `You cannot have part of a person. Round ${fmt(need)} up to the next whole number.` },
+        { v: fmt(down), msg: `${down} people would only do ${down} × ${H} = ${down * H} ${unit} of work, less than the ${NT} needed. Round up, however small the decimal part.` },
+        { v: fmt(NT), msg: `That is the total work. Now divide by the ${H} ${unit} allowed, then round up.` }];
+      return { p: { kind, N, T, H }, q, ans: { type: 'num', v: fmt(up), unit: 'people' }, steps, traps: uniq(fmt(up), traps) };
+    }
+    const C = {
+      groom: { N: [2, 3, 4, 5, 6, 8], T: [3, 4, 5, 6, 8, 9, 10, 12], M: [2, 3, 4, 5, 6, 8, 10], unit: 'hours',
+        q: (N, T, M) => `It takes ${N} snow groomers ${T} hours to groom all the runs at a ski field. How long would it take ${M} groomers, working at the same rate?`,
+        one: (N, T) => `One groomer would take ${N} × ${T} = `, many: (M, NT) => `${M} groomers take ${NT} ÷ ${M} = `, ways: ['more groomers means less time', 'fewer groomers means more time'] },
+      paint: { N: [2, 3, 4, 5, 6], T: [2, 3, 4, 5, 6, 8, 9, 10, 12], M: [2, 3, 4, 5, 6, 8], unit: 'days',
+        q: (N, T, M) => `It takes ${N} people ${T} days to paint a house. How many days would it take ${M} people, working at the same rate?`,
+        one: (N, T) => `One person would take ${N} × ${T} = `, many: (M, NT) => `${M} people take ${NT} ÷ ${M} = `, ways: ['more people means less time', 'fewer people means more time'] },
+      food: { N: [3, 4, 5, 6, 8, 9, 10], T: [4, 5, 6, 8, 9, 10, 12, 15], M: [2, 3, 4, 5, 6, 8, 10, 12], unit: 'days',
+        q: (N, T, M) => `A tramping group has enough food to last ${N} people for ${T} days. How many days would the same food last ${M} people?`,
+        one: (N, T) => `For one person the food would last ${N} × ${T} = `, many: (M, NT) => `For ${M} people it lasts ${NT} ÷ ${M} = `, ways: ['more people means the food lasts fewer days', 'fewer people means the food lasts longer'] },
+      prize: { N: [3, 4, 5, 6, 8, 9, 10], T: [20, 24, 30, 36, 40, 45, 50, 60, 72, 90, 120, 150], M: [2, 3, 4, 5, 6, 8, 9, 10, 12], unit: '$',
+        q: (N, T, M) => `A prize is shared equally between ${N} people, and each gets $${T}. How much would each person get if the same prize were shared equally between ${M} people?`,
+        one: (N, T) => `The whole prize is ${N} × $${T} = $`, many: (M, NT) => `Shared between ${M} people, that is $${NT} ÷ ${M} = $`, ways: ['more people means less each', 'fewer people means more each'] },
+      hose: { N: [2, 3, 4, 5, 6], T: [10, 12, 15, 18, 20, 24, 30, 36, 40, 45, 60], M: [2, 3, 4, 5, 6, 8], unit: 'minutes',
+        q: (N, T, M) => `Using ${N} hoses, a tank fills in ${T} minutes. How long would it take to fill using ${M} hoses of the same kind?`,
+        one: (N, T) => `With one hose it would take ${N} × ${T} = `, many: (M, NT) => `With ${M} hoses it takes ${NT} ÷ ${M} = `, ways: ['more hoses means less time', 'fewer hoses means more time'] },
+      drive: { N: [40, 50, 60, 70, 80, 90, 100], T: [2, 3, 4, 5, 6], M: [40, 50, 60, 70, 80, 90, 100], unit: 'hours',
+        q: (N, T, M) => `A drive takes ${T} hours at an average speed of ${N} km/h. How long would it take at ${M} km/h?`,
+        one: (N, T) => `The distance is ${N} × ${T} = `, many: (M, NT) => `At ${M} km/h it takes ${NT} ÷ ${M} = `, ways: ['going faster means less time', 'going slower means more time'] },
+    }[kind];
+    let N, T, M, g = 0;
+    do { N = r.pick(C.N); T = r.pick(C.T); M = r.pick(C.M); } while ((M === N || (N * T) % M !== 0 || N * T < 2 * M) && g++ < 400); // an answer of at least 2: never "1 hours"
+    const NT = N * T, res = NT / M, money = C.unit === '$', U = money ? '' : ` ${C.unit}`;
+    const steps = [stp(C.one(N, T), fmt(NT), null, { a: kind === 'drive' ? ' km' : U }), stp(C.many(M, NT), fmt(res), null, { a: U })];
+    const traps = [{ v: fmt(NT), msg: `That is the ${kind === 'prize' ? 'whole prize' : kind === 'drive' ? 'distance in km' : 'amount for one'}. Now divide by ${M}.` }];
+    if ((T * M) % N === 0) traps.push({ v: fmt(T * M / N), msg: `That is direct proportion. Here the amounts go opposite ways (${C.ways[M > N ? 0 : 1]}), so multiply first, then divide.` });
+    if (T + N - M > 0) traps.push({ v: fmt(T + N - M), msg: 'Proportion works by multiplying and dividing, not by adding or taking away the difference.' });
+    const ans = money ? { type: 'num', v: fmt(res), money: true } : { type: 'num', v: fmt(res), unit: C.unit };
+    return { p: { kind, N, T, M }, q: C.q(N, T, M), ans, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  def('sim-eq', { title: 'Simultaneous equations', calc: false, make(r) {
+    const kind = r.pick(['add', 'sub', 'scale', 'scale', 'subst', 'both']);
+    const E = (a, b, c) => expr([[a, 'x'], [b, 'y'], [c || 0, '']]), add = (n) => (n > 0 ? `Subtract ${n} from` : `Add ${-n} to`);
+    const div = (k, v, letter) => (k > 1 ? [stp(`Divide both sides by ${k}: ${letter} = `, fmt(v))] : []);
+    let x, y, e1, e2, steps, g = 0;
+    if (kind === 'add') {
+      const a1 = r.int(1, 5), a2 = r.int(1, 5), b = r.int(1, 5); x = r.intEx(-4, 9, [0]); y = r.intEx(-4, 9, [0]);
+      const c1 = a1 * x + b * y, c2 = a2 * x - b * y;
+      e1 = `${E(a1, b)} = ${fmt(c1)}`; e2 = `${E(a2, -b)} = ${fmt(c2)}`;
+      steps = [stp(`Add the two equations, so the y terms cancel: ${E(a1 + a2, 0)} = ${fmt(c1)} + ${br(c2)} = `, fmt(c1 + c2)), ...div(a1 + a2, x, 'x'),
+        stp(`Put x = ${fmt(x)} into ${e1}: ${E(0, b)} = ${fmt(c1)} ${MI} ${br(a1 * x)} = `, fmt(b * y)), ...div(b, y, 'y')];
+    } else if (kind === 'sub') {
+      const a = r.int(1, 5), b1 = r.int(2, 6), b2 = r.intEx(-3, b1 - 1, [0]); x = r.intEx(-4, 9, [0]); y = r.intEx(-4, 9, [0]);
+      const c1 = a * x + b1 * y, c2 = a * x + b2 * y;
+      e1 = `${E(a, b1)} = ${fmt(c1)}`; e2 = `${E(a, b2)} = ${fmt(c2)}`;
+      steps = [stp(`Subtract the second equation from the first, so the x terms cancel: ${E(0, b1 - b2)} = ${fmt(c1)} ${MI} ${br(c2)} = `, fmt(c1 - c2)), ...div(b1 - b2, y, 'y'),
+        stp(`Put y = ${fmt(y)} into ${e2}: ${E(a, 0)} = ${fmt(c2)} ${MI} ${br(b2 * y)} = `, fmt(a * x)), ...div(a, x, 'x')];
+    } else if (kind === 'scale') {
+      let a1, k, b1, b2, d;
+      do { a1 = r.int(1, 3); k = r.int(2, 4); b1 = r.intEx(-3, 4, [0]); b2 = r.intEx(-4, 5, [0]); d = k * b1 - b2; x = r.intEx(-4, 9, [0]); y = r.intEx(-4, 9, [0]); }
+      while ((d === 0 || Math.abs(d) > 9 || k * a1 > 9) && g++ < 400);
+      const c1 = a1 * x + b1 * y, c2 = k * a1 * x + b2 * y;
+      e1 = `${E(a1, b1)} = ${fmt(c1)}`; e2 = `${E(k * a1, b2)} = ${fmt(c2)}`;
+      steps = [{ t: `Multiply the first equation by ${k}, so both have ${E(k * a1, 0)}: ${E(k * a1, k * b1)} = ${fmt(k * c1)}` },
+        stp(d > 0 ? `Subtract the second equation from this one: ${E(0, d)} = ${fmt(k * c1)} ${MI} ${br(c2)} = ` : `Subtract this from the second equation: ${E(0, -d)} = ${fmt(c2)} ${MI} ${br(k * c1)} = `, fmt(Math.abs(d) * y)),
+        ...div(Math.abs(d), y, 'y'),
+        stp(`Put y = ${fmt(y)} into ${e1}: ${E(a1, 0)} = ${fmt(c1)} ${MI} ${br(b1 * y)} = `, fmt(a1 * x)), ...div(a1, x, 'x')];
+    } else if (kind === 'both') { // multiply BOTH equations: no whole-number multiple of one equation matches the x or the y terms
+      const nd = (p, q) => p % q !== 0 && q % p !== 0, lcm = (p, q) => p * q / gcd(p, q);
+      let a1, a2, b1, b2, L, k1, k2;
+      do {
+        a1 = r.int(2, 5); a2 = r.int(2, 5); b1 = r.int(2, 5); b2 = r.int(2, 5) * (r.chance(0.5) ? 1 : -1); x = r.intEx(-4, 7, [0]); y = r.intEx(-4, 7, [0]);
+        L = lcm(b1, Math.abs(b2)); k1 = L / b1; k2 = L / Math.abs(b2);
+      } while ((!nd(a1, a2) || !nd(b1, Math.abs(b2)) || a1 * b2 === a2 * b1 || L > 20 || Math.abs(k1 * (a1 * x + b1 * y)) > 150 || Math.abs(k2 * (a2 * x + b2 * y)) > 150
+        || gcd(gcd(a1, b1), a1 * x + b1 * y) !== 1 || gcd(gcd(a2, b2), a2 * x + b2 * y) !== 1) && g++ < 400); // and neither equation can simply be divided down first
+      const c1 = a1 * x + b1 * y, c2 = a2 * x + b2 * y, opp = b2 < 0, A = opp ? k1 * a1 + k2 * a2 : k1 * a1 - k2 * a2;
+      e1 = `${E(a1, b1)} = ${fmt(c1)}`; e2 = `${E(a2, b2)} = ${fmt(c2)}`;
+      steps = [{ t: `Multiplying one equation by a whole number cannot make the x terms or the y terms match, so multiply both. Multiply the first equation by ${k1}: ${E(k1 * a1, k1 * b1)} = ${fmt(k1 * c1)}` },
+        { t: `Multiply the second equation by ${k2}: ${E(k2 * a2, k2 * b2)} = ${fmt(k2 * c2)}` },
+        stp(opp ? `Add the two new equations, so the y terms cancel: ${E(A, 0)} = ${fmt(k1 * c1)} + ${br(k2 * c2)} = `
+          : A > 0 ? `Subtract the second new equation from the first, so the y terms cancel: ${E(A, 0)} = ${fmt(k1 * c1)} ${MI} ${br(k2 * c2)} = `
+            : `Subtract the first new equation from the second, so the y terms cancel: ${E(-A, 0)} = ${fmt(k2 * c2)} ${MI} ${br(k1 * c1)} = `, fmt(Math.abs(A) * x)),
+        ...div(Math.abs(A), x, 'x'),
+        stp(`Put x = ${fmt(x)} into ${e1}: ${E(0, b1)} = ${fmt(c1)} ${MI} ${br(a1 * x)} = `, fmt(b1 * y)), ...div(b1, y, 'y')];
+    } else {
+      let m, c, a, b, d;
+      do { m = r.int(1, 4); c = r.intEx(-6, 8, [0]); a = r.int(1, 5); b = r.int(1, 3); x = r.intEx(-4, 8, [0]); y = m * x + c; d = a * x + b * y; } while ((y === 0 || Math.abs(y) > 30) && g++ < 400);
+      e1 = `y = ${expr([[m, 'x'], [c, '']])}`; e2 = `${E(a, b)} = ${fmt(d)}`;
+      steps = [{ t: `Replace y in the second equation with ${expr([[m, 'x'], [c, '']])}: ${E(a, 0)} + ${b === 1 ? '' : b}(${expr([[m, 'x'], [c, '']])}) = ${fmt(d)}` },
+        { t: `Expand and collect like terms: ${expr([[a + b * m, 'x'], [b * c, '']])} = ${fmt(d)}` },
+        stp(`${add(b * c)} both sides: ${E(a + b * m, 0)} = `, fmt(d - b * c)), ...div(a + b * m, x, 'x'),
+        stp(`Put x = ${fmt(x)} into ${e1}: y = ${m === 1 ? fmt(x) : `${m} × ${br(x)}`} ${c > 0 ? '+' : MI} ${Math.abs(c)} = `, fmt(y))];
+    }
+    steps.push(stp('So the solution is ', `${fmt(x)}, ${fmt(y)}`, 'pair'));
+    return { p: { kind, x, y }, q: `Solve the simultaneous equations **${e1}** and **${e2}**.`, ans: { type: 'pair', v: `${fmt(x)}, ${fmt(y)}` }, steps, traps: [] };
+  } });
+
+  // Core rearranging (C2.5.4): the subject appears once and is not squared or under a root
+  const SUBJ = [
+    { f: 'y = mx + c', s: 'x', right: 'x = {f:y − c|m}', wrongs: [['x = {f:y + c|m}', 'To undo + c, SUBTRACT c from both sides.'], ['x = {f:y|m} − c', 'Undo in reverse order: + c was done last, so take c off first, then divide by m.'], ['x = m(y − c)', 'x is multiplied by m, so undo it by DIVIDING by m.']],
+      steps: ['Subtract c from both sides: y − c = mx.', 'Divide both sides by m: x = {f:y − c|m}.'] },
+    { f: 'A = {f:bh|2}', s: 'h', right: 'h = {f:2A|b}', wrongs: [['h = {f:A|2b}', 'The 2 is dividing, so undo it by MULTIPLYING both sides by 2.'], ['h = 2Ab', 'h is multiplied by b, so undo it by dividing by b.'], ['h = {f:b|2A}', 'That is upside down. 2A = bh, so h = 2A ÷ b.']],
+      steps: ['Multiply both sides by 2: 2A = bh.', 'Divide both sides by b: h = {f:2A|b}.'] },
+    { f: 'P = 2(a + b)', s: 'b', right: 'b = {f:P|2} − a', wrongs: [['b = {f:P − a|2}', 'P = 2a + 2b, so the a is doubled too. Divide by 2 first to get {f:P|2} = a + b, or take away 2a, not a: P − 2a = 2b.'], ['b = {f:P|2} + a', 'a is added to b, so undo it by SUBTRACTING a.'], ['b = 2P − a', 'The bracket is multiplied by 2, so undo it by dividing P by 2.']],
+      steps: ['Divide both sides by 2: {f:P|2} = a + b.', 'Subtract a from both sides: b = {f:P|2} − a.', 'If you expanded the bracket first, you got b = {f:P − 2a|2}. That is the same formula, because the fraction line divides every term on top.'],
+      alt: { right: 'b = {f:P − 2a|2}', steps: ['Expand the bracket: P = 2a + 2b.', 'Subtract 2a from both sides: P − 2a = 2b.', 'Divide both sides by 2: b = {f:P − 2a|2}.', 'If you divided by 2 first, you got b = {f:P|2} − a. That is the same formula, because the fraction line divides every term on top.'] } },
+    { f: 'F = {f:9C|5} + 32', s: 'C', right: 'C = {f:5(F − 32)|9}', wrongs: [['C = {f:5F|9} − 32', 'Undo in reverse order: + 32 was done last, so subtract 32 FIRST.'], ['C = {f:9(F − 32)|5}', 'C is multiplied by 9 and divided by 5, so undo that by multiplying by 5 and dividing by 9.'], ['C = {f:5(F + 32)|9}', 'To undo + 32, SUBTRACT 32.']],
+      steps: ['Subtract 32 from both sides: F − 32 = {f:9C|5}.', 'Multiply both sides by 5: 5(F − 32) = 9C.', 'Divide both sides by 9: C = {f:5(F − 32)|9}.'] },
+    { f: 'A = {f:(a + b)h|2}', s: 'h', right: 'h = {f:2A|a + b}', wrongs: [['h = {f:2A|a} + b', 'h is multiplied by the whole bracket (a + b), so divide by all of it.'], ['h = {f:A|2(a + b)}', 'The 2 is dividing, so undo it by MULTIPLYING both sides by 2.'], ['h = 2A − (a + b)', 'h is multiplied by (a + b), so undo it by DIVIDING, not subtracting.']],
+      steps: ['Multiply both sides by 2: 2A = (a + b)h.', 'Divide both sides by (a + b): h = {f:2A|a + b}.'] },
+    { f: 'V = πr²h', s: 'h', right: 'h = {f:V|πr²}', wrongs: [['h = V − πr²', 'h is multiplied by πr², so undo it by DIVIDING, not subtracting.'], ['h = Vπr²', 'h is multiplied by πr², so divide by it.'], ['h = {f:πr²|V}', 'That is upside down. V = πr²h, so h = V ÷ πr².']],
+      steps: ['h is multiplied by πr². Divide both sides by πr²: h = {f:V|πr²}.'] },
+    { f: 'E = {f:mv²|2}', s: 'm', right: 'm = {f:2E|v²}', wrongs: [['m = {f:E|2v²}', 'The 2 is dividing, so undo it by MULTIPLYING both sides by 2.'], ['m = 2Ev²', 'm is multiplied by v², so undo it by dividing by v².'], ['m = {f:2E|v}', 'm is multiplied by v², not v, so divide by v².']],
+      steps: ['Multiply both sides by 2: 2E = mv².', 'Divide both sides by v²: m = {f:2E|v²}.'] },
+    { f: 's = {f:d|t}', s: 't', right: 't = {f:d|s}', wrongs: [['t = ds', 'Multiply both sides by t first (st = d), then divide by s.'], ['t = {f:s|d}', 'That is upside down. st = d, so t = d ÷ s.'], ['t = d − s', 'd is divided by t, so undo it by multiplying, then dividing.']],
+      steps: ['Multiply both sides by t: st = d.', 'Divide both sides by s: t = {f:d|s}.'] },
+    { f: 'v = u + at', s: 'a', right: 'a = {f:v − u|t}', wrongs: [['a = {f:v + u|t}', 'To undo + u, SUBTRACT u from both sides.'], ['a = {f:v|t} − u', 'Undo in reverse order: subtract u first, then divide by t.'], ['a = t(v − u)', 'a is multiplied by t, so undo it by DIVIDING by t.']],
+      steps: ['Subtract u from both sides: v − u = at.', 'Divide both sides by t: a = {f:v − u|t}.'] },
+  ];
+  def('subject2', { title: 'Rearranging formulas', calc: false, make(r) {
+    let S = r.pick(SUBJ.concat(['k']));
+    if (S === 'k') { // k = n(m − p) with a number n
+      const n = r.int(2, 9);
+      S = { f: `k = ${n}(m ${MI} p)`, s: 'm', right: `m = {f:k|${n}} + p`, wrongs: [[`m = {f:k|${n}} ${MI} p`, 'p is subtracted from m, so undo it by ADDING p.'], [`m = {f:k + p|${n}}`, `k = ${n}m ${MI} ${n}p, so the p is multiplied by ${n} too. Divide by ${n} first to get {f:k|${n}} = m ${MI} p, or add ${n}p, not p: k + ${n}p = ${n}m.`], [`m = ${n}k + p`, `The bracket is multiplied by ${n}, so undo it by dividing by ${n}.`]],
+        steps: [`Divide both sides by ${n}: {f:k|${n}} = m ${MI} p.`, `Add p to both sides: m = {f:k|${n}} + p.`, `If you expanded the bracket first, you got m = {f:k + ${n}p|${n}}. That is the same formula, because the fraction line divides every term on top.`],
+        alt: { right: `m = {f:k + ${n}p|${n}}`, steps: [`Expand the bracket: k = ${n}m ${MI} ${n}p.`, `Add ${n}p to both sides: k + ${n}p = ${n}m.`, `Divide both sides by ${n}: m = {f:k + ${n}p|${n}}.`, `If you divided by ${n} first, you got m = {f:k|${n}} + p. That is the same formula, because the fraction line divides every term on top.`] } };
+    }
+    if (S.alt && r.chance(0.5)) S = { ...S, right: S.alt.right, steps: S.alt.steps }; // both ways round are right, so half the time the right option is the expand-first form
+    const opts = r.shuffle([S.right].concat(S.wrongs.map((w) => w[0])));
+    return { p: { f: S.f }, q: `Make ${S.s} the subject of ${S.f}.`, ans: { type: 'choice', options: opts, answer: opts.indexOf(S.right) },
+      steps: S.steps.map((t) => ({ t })), traps: S.wrongs.map((w) => ({ v: opts.indexOf(w[0]), msg: w[1] })) };
+  } });
+
+  def('subject-use', { title: 'Rearranging, then substituting', calc: false, make(r) {
+    const kind = r.pick(['mxc', 'tri', 'perim', 'temp', 'speed', 'suvat', 'energy']);
+    let f, s, given, steps, res, g = 0;
+    if (kind === 'mxc') {
+      let m, c, x; do { m = r.int(2, 9); c = r.intEx(-9, 15, [0]); x = r.intEx(-5, 12, [0]); } while (m * x + c === 0 && g++ < 50);
+      const y = m * x + c; res = x; f = 'y = mx + c'; s = 'x'; given = `y = ${fmt(y)}, m = ${m} and c = ${fmt(c)}`;
+      steps = [{ t: 'Subtract c from both sides: y − c = mx.' }, { t: 'Divide both sides by m: x = {f:y − c|m}.' }, stp(`So x = (${fmt(y)} ${MI} ${br(c)}) ÷ ${m} = `, fmt(x))];
+    } else if (kind === 'tri') {
+      const b = r.int(2, 15), h = r.int(2, 20); res = h; f = 'A = {f:bh|2}'; s = 'h'; given = `A = ${fmt(b * h / 2)} and b = ${b}`;
+      steps = [{ t: 'Multiply both sides by 2: 2A = bh.' }, { t: 'Divide both sides by b: h = {f:2A|b}.' }, stp(`So h = 2 × ${fmt(b * h / 2)} ÷ ${b} = `, fmt(h))];
+    } else if (kind === 'perim') {
+      const a = r.int(2, 20), b = r.int(2, 20); res = b; f = 'P = 2(a + b)'; s = 'b'; given = `P = ${2 * (a + b)} and a = ${a}`;
+      steps = [{ t: 'Divide both sides by 2: {f:P|2} = a + b.' }, { t: 'Subtract a from both sides: b = {f:P|2} − a.' }, stp(`So b = ${2 * (a + b)} ÷ 2 ${MI} ${a} = `, fmt(b))];
+    } else if (kind === 'temp') {
+      const C0 = 5 * r.int(-4, 20); res = C0; f = 'F = {f:9C|5} + 32'; s = 'C'; const F0 = 9 * C0 / 5 + 32; given = `F = ${fmt(F0)}`;
+      steps = [{ t: 'Subtract 32 from both sides: F − 32 = {f:9C|5}.' }, { t: 'Multiply both sides by 5: 5(F − 32) = 9C.' }, { t: 'Divide both sides by 9: C = {f:5(F − 32)|9}.' }, stp(`So C = 5 × (${fmt(F0)} ${MI} 32) ÷ 9 = `, fmt(C0))];
+    } else if (kind === 'speed') {
+      const sp = r.pick([4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80]), t = r.int(2, 9); res = t; f = 's = {f:d|t}'; s = 't'; given = `d = ${sp * t} and s = ${sp}`;
+      steps = [{ t: 'Multiply both sides by t: st = d.' }, { t: 'Divide both sides by s: t = {f:d|s}.' }, stp(`So t = ${sp * t} ÷ ${sp} = `, fmt(t))];
+    } else if (kind === 'suvat') {
+      let u, a, t; do { u = r.int(0, 20); a = r.intEx(-5, 9, [0]); t = r.int(2, 10); } while ((u + a * t < 0) && g++ < 50);
+      const v = u + a * t; res = a; f = 'v = u + at'; s = 'a'; given = `v = ${fmt(v)}, u = ${u} and t = ${t}`;
+      steps = [{ t: 'Subtract u from both sides: v − u = at.' }, { t: 'Divide both sides by t: a = {f:v − u|t}.' }, stp(`So a = (${fmt(v)} ${MI} ${u}) ÷ ${t} = `, fmt(a))];
+    } else {
+      const m = r.int(2, 12), v = r.int(2, 10); res = m; f = 'E = {f:mv²|2}'; s = 'm'; const E0 = m * v * v / 2; given = `E = ${fmt(E0)} and v = ${v}`;
+      steps = [{ t: 'Multiply both sides by 2: 2E = mv².' }, { t: 'Divide both sides by v²: m = {f:2E|v²}.' }, stp(`So m = 2 × ${fmt(E0)} ÷ ${v}² = `, fmt(m))];
+    }
+    return { p: { kind }, q: `Make ${s} the subject of ${f}. Then find ${s} when ${given}.`, ans: { type: 'num', v: fmt(res) }, steps, traps: [] };
+  } });
+
+  const LE = '≤', GE = '≥';
+  const nlEnd = (v, closed) => `${fmt(v)}${closed ? 'c' : 'o'}`;
+  def('ineq-list', { title: 'Integers in an inequality', calc: false, make(r) {
+    const a = r.int(-8, 5), b = a + r.int(2, 6), ca = r.chance(0.5), cb = r.chance(0.5), line = r.chance(0.4);
+    const sym = (c) => (c ? LE : '<'), list = (lo, hi) => { const o = []; for (let k = lo; k <= hi; k++) o.push(fmt(k)); return o.join(', '); };
+    const lo = ca ? a : a + 1, hi = cb ? b : b - 1;
+    const q = line ? `List the integers in the inequality shown on the number line. {nl:${fmt(a - 2)},${fmt(b + 2)}|${nlEnd(a, ca)}|${nlEnd(b, cb)}}`
+      : `List the integers that satisfy ${fmt(a)} ${sym(ca)} x ${sym(cb)} ${fmt(b)}.`;
+    const say = (v, closed, left) => (line ? `The ${closed ? 'closed' : 'open'} circle at ${fmt(v)} means ${fmt(v)} ${closed ? 'is' : 'is not'} included.`
+      : closed ? `${left ? `${fmt(v)} ${LE} x` : `x ${LE} ${fmt(v)}`} means x can equal ${fmt(v)}, so ${fmt(v)} is included.`
+        : `${left ? `${fmt(v)} < x` : `x < ${fmt(v)}`} means x cannot equal ${fmt(v)}, so ${fmt(v)} is not included.`);
+    const steps = [{ t: say(a, ca, true) }, { t: say(b, cb, false) }, stp('So the integers are ', list(lo, hi), 'list')];
+    const traps = [];
+    const why = (v, closed) => (line ? (closed ? `A closed circle means the number IS included, so ${fmt(v)} belongs in the list.` : `An open circle means the number is NOT included, so leave ${fmt(v)} out.`)
+      : closed ? `${LE} means "less than or equal to", so ${fmt(v)} itself is included.` : `< means "less than", not equal to, so ${fmt(v)} itself is not included.`);
+    traps.push({ v: list(ca ? a + 1 : a, hi), msg: why(a, ca) }, { v: list(lo, cb ? b - 1 : b), msg: why(b, cb) });
+    return { p: { a, b, ca, cb, line }, q, ans: { type: 'list', v: list(lo, hi) }, steps, traps: traps.filter((t) => t.v && t.v !== list(lo, hi)) };
+  } });
+
+  def('ineq-write', { title: 'Writing inequalities', calc: false, make(r) {
+    const kind = r.pick(['one', 'one', 'two', 'words']);
+    let q, right, opts, traps = [], steps;
+    if (kind === 'one') {
+      const k = r.int(-6, 8), up = r.chance(0.5), closed = r.chance(0.5);
+      const mk = (u, c) => `x ${u ? (c ? GE : '>') : (c ? LE : '<')} ${fmt(k)}`;
+      right = mk(up, closed); opts = r.shuffle([mk(true, true), mk(true, false), mk(false, true), mk(false, false)]);
+      q = `Which inequality is shown on the number line? {nl:${fmt(k - 4)},${fmt(k + 4)}|${up ? nlEnd(k, closed) : '*'}|${up ? '*' : nlEnd(k, closed)}}`;
+      traps = [{ v: opts.indexOf(mk(up, !closed)), msg: closed ? 'A closed (filled) circle means the number IS included, so use ≤ or ≥.' : 'An open circle means the number is NOT included, so use < or >.' },
+        { v: opts.indexOf(mk(!up, closed)), msg: `The arrow points ${up ? 'right, towards bigger numbers, so x is greater than' : 'left, towards smaller numbers, so x is less than'} ${fmt(k)}.` },
+        { v: opts.indexOf(mk(!up, !closed)), msg: `Check the direction (the arrow points ${up ? 'right' : 'left'}) and the circle (${closed ? 'closed, so included' : 'open, so not included'}).` }];
+      steps = [{ t: `The arrow points ${up ? 'right, so x is greater than' : 'left, so x is less than'} ${fmt(k)}.` }, { t: `The circle is ${closed ? 'closed, so ' + fmt(k) + ' is included' : 'open, so ' + fmt(k) + ' is not included'}.` }, stp('So the inequality is ', right, 'text')];
+    } else if (kind === 'two') {
+      const a = r.int(-6, 4), b = a + r.int(2, 6), ca = r.chance(0.5), cb = r.chance(0.5);
+      const mk = (x1, x2) => `${fmt(a)} ${x1 ? LE : '<'} x ${x2 ? LE : '<'} ${fmt(b)}`;
+      right = mk(ca, cb); opts = r.shuffle([mk(true, true), mk(true, false), mk(false, true), mk(false, false)]);
+      q = `Which inequality is shown on the number line? {nl:${fmt(a - 2)},${fmt(b + 2)}|${nlEnd(a, ca)}|${nlEnd(b, cb)}}`;
+      const msg = `Check each circle: open means not included (<), closed means included (${LE}). Here ${fmt(a)} is ${ca ? '' : 'not '}included and ${fmt(b)} is ${cb ? '' : 'not '}included.`;
+      traps = opts.map((o, i) => ({ v: i, msg })).filter((t) => opts[t.v] !== right);
+      steps = [{ t: `The circle at ${fmt(a)} is ${ca ? 'closed, so x can equal ' + fmt(a) : 'open, so x cannot equal ' + fmt(a)}.` }, { t: `The circle at ${fmt(b)} is ${cb ? 'closed, so x can equal ' + fmt(b) : 'open, so x cannot equal ' + fmt(b)}.` }, stp('So the inequality is ', right, 'text')];
+    } else {
+      const W = r.pick([
+        ['A ride is only for people at least K cm tall. Which inequality describes the height, h cm, of a person allowed on the ride?', 'h', true, true, '"At least K" means K or more, so K is included.', () => 10 * r.int(10, 14)],
+        ['A lift can carry at most K kg. Which inequality describes a load of m kg that the lift can carry?', 'm', false, true, '"At most K" means K or less, so K is included.', () => 50 * r.int(6, 20)],
+        ['A bag must weigh less than K kg to go in the cabin of a plane. Which inequality describes the mass, m kg, of a bag allowed in the cabin?', 'm', false, false, '"Less than K" does not include K itself.', () => r.int(7, 12)],
+        ['A school trip needs more than K students to go ahead. Which inequality describes the number of students, n, when the trip goes ahead?', 'n', true, false, '"More than K" does not include K itself.', () => r.int(10, 30)],
+        ['A phone plan gives you no more than K GB of data a month. Which inequality describes the data, d GB, you can use in a month?', 'd', false, true, '"No more than K" means K or less, so K is included.', () => r.pick([2, 5, 8, 10, 20, 40, 50])],
+        ['To enter a race you must be no younger than K. Which inequality describes the age, a years, of someone who can enter?', 'a', true, true, '"No younger than K" means K or older, so K is included.', () => r.int(12, 18)],
+      ]);
+      const [txt, L, up, closed, why, kf] = W, K = fmt(kf());
+      const mk = (u, c) => `${L} ${u ? (c ? GE : '>') : (c ? LE : '<')} ${K}`;
+      right = mk(up, closed); opts = r.shuffle([mk(true, true), mk(true, false), mk(false, true), mk(false, false)]);
+      q = txt.replace(/K/g, K);
+      traps = [{ v: opts.indexOf(mk(up, !closed)), msg: why.replace(/K/g, K) }, { v: opts.indexOf(mk(!up, closed)), msg: `That points the wrong way: ${L} has to be ${up ? 'bigger' : 'smaller'} than ${K}, or equal to it if ${K} is allowed.` }];
+      steps = [{ t: why.replace(/K/g, K) }, stp('So the inequality is ', right, 'text')];
+    }
+    return { p: { kind }, q, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) }, steps, traps: traps.filter((t) => t.v >= 0 && t.v !== opts.indexOf(right)) };
+  } });
+
+  /* =========================================================================================
      Answer checking
      ========================================================================================= */
   const norm = (s) => String(s == null ? '' : s).replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim();
   function parseNum(raw, opts = {}) { // typed text to a fraction [n, d], or null; also says how it was written
-    let s = norm(raw).replace(/^[a-z]\s*=\s*/i, '').replace(/^\$\s*/, '').replace(/\s*(°c|°|degrees|%|cm|m|kg|g)\s*$/i, '').replace(/,(?=\d{3}\b)/g, '');
+    let s = norm(raw).replace(/^[a-z]\s*=\s*/i, '').replace(/^\$\s*/, '').replace(/\s*(°c|°|degrees|%|cm|m|kg|g|years?|hours?|days?|minutes?)\s*$/i, '').replace(/,(?=\d{3}\b)/g, '');
     let neg = false;
     if (/^-/.test(s)) { neg = true; s = s.slice(1).trim(); }
     let m, f, how;
@@ -1268,6 +1919,36 @@
       return { ok, msg: tr ? tr.msg : '' };
     }
     if (ans.type === 'text') return { ok: t.toLowerCase() === norm(ans.v).toLowerCase() };
+    if (ans.type === 'list') { // whole numbers in any order: "−1, 0, 1"
+      const nums = (s) => { const out = []; for (const p of norm(s).split(/\s*[,;]\s*|\s+and\s+|\s+/).filter(Boolean)) { const n = parseNum(p); if (!n) return null; out.push(n.f); } return out; };
+      const key = (f) => `${f[0]}/${f[1]}`, set = (fs) => new Set(fs.map(key)), same = (A, B) => A.size === B.size && [...A].every((k) => B.has(k));
+      const want = set(nums(ans.v)), gotL = nums(raw);
+      if (!gotL || !gotL.length) return { ok: false, msg: 'Type the numbers with commas between them, like −1, 0, 1.' };
+      const got = set(gotL);
+      if (same(want, got)) return { ok: true };
+      const tr = (traps || []).find((x) => { const n = nums(x.v); return n && same(set(n), got); });
+      if (tr) return { ok: false, msg: tr.msg };
+      const missing = [...want].filter((k) => !got.has(k)).length, extra = [...got].filter((k) => !want.has(k)).length;
+      return { ok: false, msg: missing && !extra ? `Nearly all there, but ${missing === 1 ? 'one number is' : `${missing} numbers are`} missing.` : extra && !missing ? `${extra === 1 ? 'One number does' : `${extra} numbers do`} not belong in the list.` : '' };
+    }
+    if (ans.type === 'pair') { // x then y: "3, −2", or "x = 3, y = −2" in either order
+      const names = ['x', 'y'];
+      const read = (s) => {
+        const u = norm(s), named = {}, re = /([a-z])\s*=\s*([^,;=a-z]+)/gi; let m, any = false;
+        while ((m = re.exec(u))) { const n = parseNum(m[2].trim()); if (!n) return null; named[m[1].toLowerCase()] = n.f; any = true; }
+        if (any) return names.every((k) => named[k]) ? names.map((k) => named[k]) : null;
+        const ps = u.split(/\s*[,;]\s*|\s+and\s+/).filter(Boolean);
+        if (ps.length !== 2) return null;
+        const fs = ps.map((x) => parseNum(x));
+        return fs.every(Boolean) ? fs.map((n) => n.f) : null;
+      };
+      const want = read(ans.v), got = read(raw);
+      if (!got) return { ok: false, msg: 'Type x, then a comma, then y: like 3, −2.' };
+      if (feq(got[0], want[0]) && feq(got[1], want[1])) return { ok: true };
+      if (feq(got[0], want[1]) && feq(got[1], want[0])) return { ok: false, nearly: true, msg: 'Right numbers, wrong way round: give x first, then y.' };
+      if (feq(got[0], want[0]) || feq(got[1], want[1])) { const k = feq(got[0], want[0]) ? 0 : 1; return { ok: false, msg: `${names[k]} is right, but ${names[1 - k]} is not. Put your ${names[k]} back into one of the equations to find ${names[1 - k]} again.` }; }
+      return { ok: false, msg: '' };
+    }
     if (ans.type === 'ratio') {
       const want = ans.v.split(':').map(Number), got = t.replace(/\s+/g, '').split(':').map((x) => (/^\d+$/.test(x) ? Number(x) : NaN));
       if (got.some(isNaN) || got.length !== want.length) return { ok: false, msg: want.length === 2 ? 'Write it like 2 : 3, with a colon between the parts.' : 'Write all the parts, with colons between them.' };
@@ -1308,7 +1989,22 @@
     if (!got) return { ok: false, msg: /[a-z]/i.test(t) ? 'Type just the number.' : 'That could not be read as a number. Fractions are typed like 3/4, mixed numbers like 2 3/4.' };
     if (!feq(want.f, got.f)) {
       const tr = trapFor((v) => { const p = parseNum(v); return p && feq(p.f, got.f); });
-      return { ok: false, msg: tr ? tr.msg : '' };
+      if (tr) return { ok: false, msg: tr.msg };
+      // a rounded answer (ans.dp decimal places): within one unit of the last place is the right working, not rounded (or rounded the wrong way)
+      if (ans.dp != null && Math.abs(got.f[0] / got.f[1] - want.f[0] / want.f[1]) <= 10 ** -ans.dp + 1e-9) {
+        const to = ans.money ? (ans.dp === 2 ? 'the nearest cent (2 decimal places)' : ans.dp === 0 ? 'the nearest dollar' : `${ans.dp} decimal places`)
+          : ans.dp === 0 ? 'the nearest whole number' : `${ans.dp} decimal place${ans.dp === 1 ? '' : 's'}`;
+        return { ok: false, nearly: true, msg: `So close. Round to ${to}: look at the next digit, and round up if it is 5 or more.` };
+      }
+      // an exact answer whose decimal never ends (ans.sf3): a decimal is right to 3 significant figures or more, as in the exam
+      if (ans.sf3 && got.how.kind === 'dec') {
+        const w = want.f[0] / want.f[1], gv = got.f[0] / got.f[1], sf = t.replace(/[^0-9]/g, '').replace(/^0+/, '').length;
+        if (sf >= 3 && Number(gv.toPrecision(3)) === Number(w.toPrecision(3))) return { ok: true };
+        const unit3 = 10 ** (Math.floor(Math.log10(Math.abs(w))) - 2); // one unit in the third significant figure: 4.66 for 4.666... is cut short, not rounded
+        if (sf === 3 && Math.abs(gv - Number(w.toPrecision(3))) <= unit3 * 1.000001) return { ok: false, nearly: true, msg: 'So close. Round to 3 significant figures: look at the next digit, and round up if it is 5 or more.' };
+        if (sf < 3 && Math.abs(gv - w) <= Math.abs(w) * 0.05) return { ok: false, nearly: true, msg: 'That decimal never ends, so give the exact fraction, or round to 3 significant figures.' };
+      }
+      return { ok: false, msg: '' };
     }
     const h = got.how;
     if (ans.simplest && (h.kind === 'frac' || h.kind === 'mixed') && gcd(h.n, h.d) !== 1) return { ok: false, nearly: true, msg: 'Right value, but not in its simplest form. Divide the top and bottom by a common factor.' };
@@ -1325,22 +2021,44 @@
     if (ans.type === 'expr') { const letters = [...new Set((ans.v.match(/[a-zπ]/gi) || []))]; return { kind: 'expr', letters, sq: /[²^]/.test(ans.v) }; }
     if (ans.type === 'ratio') return { kind: 'ratio' };
     if (ans.type === 'pf') return { kind: 'pf' };
+    if (ans.type === 'list' || ans.type === 'pair') return { kind: ans.type };
     return { kind: 'num' };
   }
 
   /* ---------- markup to HTML ---------- */
   const escH = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  function nlSVG(body) { // {nl:lo,hi|left|right}: a number line; each end is a number then o (open) or c (closed), or * for an arrow
+    const [range, L, Rr] = body.split('|'), num = (x) => Number(String(x).replace(/−/g, '-'));
+    const [lo, hi] = range.split(',').map(num), X = (v) => 22 + (v - lo) * 296 / (hi - lo), y = 26;
+    let g = `<line class="ln-thin" x1="8" y1="${y}" x2="332" y2="${y}"/>`;
+    for (let v = lo; v <= hi; v++) g += `<line class="ln-thin" x1="${X(v)}" y1="${y - 6}" x2="${X(v)}" y2="${y + 6}"/><text class="lbl-s" x="${X(v)}" y="${y + 24}" text-anchor="middle">${v < 0 ? '−' + -v : v}</text>`;
+    const end = (e) => (!e || e === '*' ? null : { v: num(e.slice(0, -1)), closed: e.slice(-1) === 'c' });
+    const a = end(L), b = end(Rr), xa = a ? X(a.v) : 10, xb = b ? X(b.v) : 330;
+    g += `<line class="acc" x1="${xa}" y1="${y}" x2="${xb}" y2="${y}"/>`;
+    if (!a) g += `<path class="ah" d="M2 ${y} l11 -6 v12 z"/>`;
+    if (!b) g += `<path class="ah" d="M338 ${y} l-11 -6 v12 z"/>`;
+    [a, b].forEach((e) => { if (e) g += `<circle class="${e.closed ? 'dot' : 'hole'}" cx="${X(e.v)}" cy="${y}" r="6"/>`; });
+    const say = (e, side) => (e ? `${e.closed ? 'closed' : 'open'} circle at ${e.v < 0 ? 'minus ' + -e.v : e.v}` : `arrow to the ${side}`);
+    return `<span class="dg nlq"><svg viewBox="0 0 340 58" role="img" aria-label="Number line: ${say(a, 'left')}, ${say(b, 'right')}">${g}</svg></span>`;
+  }
+  const FR_H = '<span class="fr"><span>[^<]*</span><span>[^<]*</span></span>'; // a fraction once marked up (its parts hold no tags yet)
+  const EQ_FRAC = new RegExp(` = ((?:<span class="mx">[^<]*${FR_H}</span>)|${FR_H})`, 'g');
   function mtx(s) {
     let h = escH(s);
+    h = h.replace(/\{nl:([^{}]+)\}/g, (m, body) => nlSVG(body));
     h = h.replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, '<span class="fr"><span>$1</span><span>$2</span></span>');
     h = h.replace(/\{(\d+) (\d+|□)\/(\d+|□)\}/g, '<span class="mx">$1<span class="fr"><span>$2</span><span>$3</span></span></span>');
     h = h.replace(/\{(\d+|□|\?)\/(\d+|□|\?)\}/g, '<span class="fr"><span>$1</span><span>$2</span></span>');
+    h = h.replace(EQ_FRAC, ' <span class="eqf">= $1</span>'); // "C =" never ends a line with its fraction on the next (as maths_markup in build_app.py)
+    h = h.replace(/ (=|&lt;|&gt;|≤|≥) /g, ' $1 '); // nor "x" with "> −2" on the next line: no-break spaces round a sign
     h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
     return h;
   }
   function showVal(v, type) { // a value (answer or blank) as markup for display
     let s = String(v);
     if (type === 'text' || type === 'expr' || type === 'pf' || type === 'ratio') return s.replace(/-/g, MI).replace(/:/g, ' : ');
+    if (type === 'list') return s.split(/\s*,\s*/).map((x) => showVal(x, 'num')).join(', ');
+    if (type === 'pair') { const [a, b] = s.split(/\s*,\s*/); return `x = ${showVal(a, 'num')}, y = ${showVal(b, 'num')}`; }
     s = s.replace(/^-/, MI);
     let m;
     if ((m = s.match(/^(−?)(\d+) (\d+)\/(\d+)$/))) return `${m[1]}{${m[2]} ${m[3]}/${m[4]}}`;
@@ -1352,7 +2070,7 @@
     const s = SK[id];
     if (!s) throw new Error('no generator ' + id);
     const q = s.make(R(seed));
-    q.skill = id; q.seed = seed; q.calc = !!s.calc; q.title = s.title;
+    q.skill = id; q.seed = seed; q.calc = !!s.calc; q.ext = !!s.ext; q.title = s.title;
     q.traps = q.traps || [];
     return q;
   }
