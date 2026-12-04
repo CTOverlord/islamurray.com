@@ -558,9 +558,9 @@
     const res = expr([[p + s, v1], [q + t, w2]]);
     const lumped = constant ? null : expr([[p + q + s + t, v1 + v2]]);
     return { p: { p, q, s, t, constant, v1, v2 }, q: `Simplify ${qtxt}.`, ans: { type: 'expr', v: res, form: 'simplified' },
-      steps: [{ t: `Collect the ${v1} terms: ${expr([[p, v1]])}${term(s, v1)} = `, v: expr([[p + s, v1]]), type: 'expr' },
-        { t: constant ? `Collect the numbers: ${q}${term(t, '')} = ` : `Collect the ${v2} terms: ${expr([[q, v2]])}${term(t, v2)} = `, v: expr([[q + t, w2]]), type: 'expr' },
-        { t: 'Put them together: ', v: res, type: 'expr' }],
+      steps: [{ t: `Collect the ${v1} terms: ${expr([[p, v1]])}${term(s, v1)} = `, v: expr([[p + s, v1]]), type: 'expr', form: 'simplified' },
+        { t: constant ? `Collect the numbers: ${q}${term(t, '')} = ` : `Collect the ${v2} terms: ${expr([[q, v2]])}${term(t, v2)} = `, v: expr([[q + t, w2]]), type: 'expr', form: 'simplified' },
+        { t: 'Put them together: ', v: res, type: 'expr', form: 'simplified' }],
       traps: lumped && p + q + s + t !== 0 ? [{ v: lumped, msg: `${v1} terms and ${v2} terms are unlike terms, so they cannot be combined. Keep them separate.` }] : [] };
   } });
 
@@ -569,12 +569,12 @@
     let q, res, steps, trap;
     if (form === 'rev') { // a(c − bx)
       q = `${a}(${c} ${MI} ${expr([[b, v]])})`; res = `${a * c} ${MI} ${expr([[a * b, v]])}`;
-      steps = [{ t: `Multiply the ${a} by everything inside the bracket. ${a} × ${c} = `, v: fmt(a * c) }, { t: `${a} × ${expr([[b, v]])} = `, v: expr([[a * b, v]]), type: 'expr' }, { t: 'So ', v: res, type: 'expr' }];
+      steps = [{ t: `Multiply the ${a} by everything inside the bracket. ${a} × ${c} = `, v: fmt(a * c) }, { t: `${a} × ${expr([[b, v]])} = `, v: expr([[a * b, v]]), type: 'expr' }, { t: 'So ', v: res, type: 'expr', form: 'expanded' }];
       trap = `${a * c} ${MI} ${expr([[b, v]])}`;
     } else {
       const s = form === '+' ? 1 : -1;
       q = `${a}(${expr([[b, v], [s * c, '']])})`; res = expr([[a * b, v], [s * a * c, '']]);
-      steps = [{ t: `Multiply the ${a} by everything inside the bracket. ${a} × ${expr([[b, v]])} = `, v: expr([[a * b, v]]), type: 'expr' }, { t: `${a} × ${c} = `, v: fmt(a * c) }, { t: 'So ', v: res, type: 'expr' }];
+      steps = [{ t: `Multiply the ${a} by everything inside the bracket. ${a} × ${expr([[b, v]])} = `, v: expr([[a * b, v]]), type: 'expr' }, { t: `${a} × ${c} = `, v: fmt(a * c) }, { t: 'So ', v: res, type: 'expr', form: 'expanded' }];
       trap = expr([[a * b, v], [s * c, '']]);
     }
     return { p: { a, b, c, form, v }, q: `Expand ${q}.`, ans: { type: 'expr', v: res, form: 'expanded' }, steps,
@@ -906,6 +906,281 @@
     return { p: { kind, part, whole }, q, ans: { type: 'num', v: fmt(P), unit: '%' }, steps, traps: uniq(fmt(P), traps) };
   } });
 
+  /* N09 Percentage increase and decrease with a calculator (C1.13.3) */
+  const cash = (x) => { const c = Math.round(x * 100); return c % 100 === 0 ? fmt(c / 100) : decStr(c, -2).replace(/\.(\d)$/, '.$10'); }; // money: whole dollars, or always two decimal places
+
+  def('pct-mult', { title: 'Percentage change with a multiplier', calc: true, make(r) {
+    const up = r.chance(0.5), P = r.pick(up ? [3, 4, 5, 6, 8, 12, 15, 17, 24, 35] : [3, 4, 5, 6, 8, 12, 15, 18, 26, 35]);
+    const kind = r.pick(['price', 'price', 'people', 'snow']), K = 100 + (up ? P : -P), m = K / 100;
+    let N, q, money = false, unit = '';
+    if (kind === 'price') {
+      N = r.int(24, 480); money = true;
+      const item = r.pick(['ski jacket', 'helmet', 'pair of goggles', 'season pass', 'pair of skis', 'backpack']);
+      q = up ? `A ${item} cost $${N} last year. This year the price has gone up by ${P}%. Find this year's price.` : `A ${item} costs $${N}. In a sale it is ${P}% off. Find the sale price.`;
+    } else if (kind === 'people') {
+      const step = 100 / gcd(K, 100); N = step * r.int(Math.ceil(800 / step), Math.floor(9000 / step));
+      q = `A ski field had ${N} visitors in July last year. This July the number went ${up ? 'up' : 'down'} by ${P}%. How many visitors were there this July?`;
+    } else {
+      N = r.int(8, 30) * 10; unit = 'cm';
+      q = up ? `The snow at the top of a ski field was ${N} cm deep. After a storm it was ${P}% deeper. How deep was the snow after the storm?`
+        : `The snow at the top of a ski field was ${N} cm deep. After a warm week it was ${P}% less. How deep was the snow then?`;
+    }
+    const val = (k) => (money ? cash(N * k / 100) : fmt(N * k / 100)), $ = money ? '$' : '', U = unit ? ` ${unit}` : '';
+    const res = val(K);
+    const traps = [{ v: val(P), msg: `That is the ${up ? 'increase' : 'decrease'} on its own. Multiplying by ${fmt(m)} gives the new amount in one step.` },
+      { v: val(100 + (up ? -P : P)), msg: up ? 'An increase makes the amount bigger, so the multiplier is more than 1.' : 'A decrease makes the amount smaller, so the multiplier is less than 1.' }];
+    if (P < 10) traps.push({ v: val(100 + (up ? 10 * P : -10 * P)), msg: `${P}% is ${fmt(P / 100)} as a decimal, so the multiplier is ${fmt(m)}, not ${fmt(1 + (up ? P : -P) / 10)}.` });
+    return { p: { kind, up, P, N }, q, ans: money ? { type: 'num', v: res, money: true } : unit ? { type: 'num', v: res, unit } : { type: 'num', v: res },
+      steps: [{ t: up ? `An increase of ${P}% makes it ${K}% of the original, so the multiplier is ${K} ÷ 100 = ` : `A decrease of ${P}% leaves ${K}% of the original, so the multiplier is ${K} ÷ 100 = `, v: fmt(m) },
+        { t: `${$}${N} × ${fmt(m)} = ${$}`, v: res, a: U }], traps: uniq(res, traps) };
+  } });
+
+  def('pct-diff', { title: 'Finding a percentage increase or decrease', calc: true, make(r) {
+    const up = r.chance(0.5), kind = r.pick(['price', 'members', 'time']);
+    const P = r.pick(kind === 'time' ? [4, 5, 6, 8, 10, 12, 15, 16, 20] : up ? [4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 35, 40, 60] : [4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 35, 40, 45]);
+    const K = 100 + (up ? P : -P), mult = 100 / gcd(P, 100); // the original a multiple of this makes the change, and so the new amount, whole
+    const range = kind === 'price' ? [40, 600] : kind === 'members' ? [60, 900] : [20, 240];
+    const lo = Math.max(1, Math.ceil(range[0] / mult)), hi = Math.max(lo, Math.floor(range[1] / mult));
+    const N = mult * r.int(lo, hi), diff = N * P / 100, M = up ? N + diff : N - diff;
+    let q, $ = '', U = '';
+    if (kind === 'price') {
+      $ = '$';
+      q = up ? `The price of a season pass went up from $${N} to $${M}. Find the percentage increase.` : `A pair of skis cost $${N}. In a sale they cost $${M}. Find the percentage decrease.`;
+    } else if (kind === 'members') {
+      q = `A ski club had ${N} members last year and ${M} members this year. Find the percentage ${up ? 'increase' : 'decrease'}.`;
+    } else {
+      U = ' seconds';
+      q = up ? `A gondola ride took ${N} seconds on a calm day and ${M} seconds on a windy day, when it ran more slowly. Find the percentage increase.`
+        : `A ski racer's training run took ${N} seconds in June and ${M} seconds in August. Find the percentage decrease in her time.`;
+    }
+    const traps = [];
+    if (diff !== P) traps.push({ v: fmt(diff), msg: `That is the actual ${up ? 'increase' : 'decrease'}. Now write it as a percentage of the original amount.` });
+    if ((diff * 10000) % M === 0) traps.push({ v: fmt(100 * diff / M), msg: `Divide by the ORIGINAL amount (${$}${N}), not the new one.` });
+    traps.push({ v: fmt(K), msg: up ? 'That is the new amount as a percentage of the original. Take away 100% to find the increase.' : 'That is the percentage that is left. Take it away from 100% to find the decrease.' });
+    return { p: { kind, up, P, N }, q, ans: { type: 'num', v: fmt(P), unit: '%' },
+      steps: [{ t: `The ${up ? 'increase' : 'decrease'} is ${$}${up ? M : N} ${MI} ${$}${up ? N : M} = ${$}`, v: fmt(diff), a: U },
+        { t: `As a fraction of the original amount, that is ${fmt(diff)} ÷ ${N} = `, v: fmt(diff / N) }, { t: `${fmt(diff / N)} × 100 = `, v: fmt(P), a: '%' }],
+      traps: uniq(fmt(P), traps) };
+  } });
+
+  /* =========================================================================================
+     A03 Expanding brackets, A04 Factorising with a common factor (C2.2)
+     ========================================================================================= */
+  const PAIR = { x: 'y', a: 'b', p: 'q', y: 'x', n: 'm' };
+  // the letters of a product in the usual order, with powers: x × x is x², b × a is ab
+  const mono = (vs) => { const c = {}; vs.forEach((v) => { c[v] = (c[v] || 0) + 1; }); return Object.keys(c).sort().map((v) => v + (c[v] > 1 ? sup(c[v]) : '')).join(''); };
+  const stp = (t, v, type, extra) => Object.assign(type ? { t, v, type } : { t, v }, extra || {});
+
+  def('alg-expand-x', { title: 'Expanding with a letter outside', calc: false, make(r) {
+    const v = r.pick(['x', 'a', 'y', 'p']), form = r.pick(['sq', 'sq', 'two', 'rev']);
+    const k = r.pick([1, 2, 2, 3, 3, 4, 5]), b = r.int(1, 5), c = r.int(1, 9), s = r.pick([1, -1]);
+    const out = term(k, v, true), u = form === 'two' ? PAIR[v] : v, traps = [];
+    let inner, steps, res;
+    if (form === 'rev') { // k v (c − b v)
+      inner = `${c} ${MI} ${term(b, v, true)}`;
+      const t1 = expr([[k * c, v]]), t2 = expr([[-k * b, mono([v, v])]]);
+      res = expr([[k * c, v], [-k * b, mono([v, v])]]);
+      steps = [stp(`Multiply ${out} by each term inside the bracket. ${out} × ${c} = `, t1, 'expr'), stp(`${out} × (${MI}${term(b, v, true)}) = `, t2, 'expr'), stp('So the answer is ', res, 'expr', { form: 'expsimp' })];
+      traps.push({ v: expr([[k * c, v], [-b, v]]), msg: `${out} multiplies BOTH terms inside the bracket, so ${out} × (${MI}${term(b, v, true)}) = ${t2}.` });
+      if (c !== b) traps.push({ v: expr([[k * c - k * b, v]]), msg: `${v} × ${v} is ${v}², not ${v}: the letters multiply as well as the numbers.` });
+    } else { // k v (b u ± c)
+      inner = `${term(b, u, true)}${term(s * c, '')}`;
+      const t1 = expr([[k * b, mono([v, u])]]), t2 = expr([[s * k * c, v]]);
+      res = expr([[k * b, mono([v, u])], [s * k * c, v]]);
+      steps = [stp(`Multiply ${out} by each term inside the bracket. ${out} × ${term(b, u, true)} = `, t1, 'expr'), stp(`${out} × ${br(s * c)} = `, t2, 'expr'), stp('So the answer is ', res, 'expr', { form: 'expsimp' })];
+      traps.push({ v: expr([[k * b, mono([v, u])], [s * c, '']]), msg: `${out} multiplies BOTH terms inside the bracket, so ${out} × ${br(s * c)} = ${t2}.` });
+      if (form === 'sq' && b + s * c !== 0) traps.push({ v: expr([[k * b + s * k * c, v]]), msg: `${v} × ${v} is ${v}², not ${v}: the letters multiply as well as the numbers.` });
+    }
+    return { p: { k, b, c, s, form, v }, q: `Expand ${out}(${inner}).`, ans: { type: 'expr', v: res, form: 'expsimp' }, steps, traps };
+  } });
+
+  def('alg-expand-simp', { title: 'Expanding and simplifying', calc: false, make(r) {
+    const v = r.pick(['x', 'a', 'y', 'n']);
+    let a, b, c, d, e, f, sg, X, C, g = 0;
+    do {
+      a = r.int(2, 6); b = r.int(1, 4); c = r.intEx(-7, 9, [0]); d = r.int(2, 6); e = r.int(1, 4); f = r.intEx(-7, 9, [0]); sg = r.pick([1, -1, -1]);
+      X = a * b + sg * d * e; C = a * c + sg * d * f;
+    } while ((X === 0 || C === 0) && g++ < 100);
+    const br1 = expr([[b, v], [c, '']]), br2 = expr([[e, v], [f, '']]), res = expr([[X, v], [C, '']]);
+    const steps = [stp(`Expand the first bracket: ${a}(${br1}) = `, expr([[a * b, v], [a * c, '']]), 'expr', { form: 'expanded' }),
+      stp(sg > 0 ? `Expand the second bracket: ${d}(${br2}) = ` : `Expand the second bracket, keeping the minus sign in front of it: ${MI}${d}(${br2}) = `, expr([[sg * d * e, v], [sg * d * f, '']]), 'expr', { form: 'expanded' }),
+      stp(`Collect the ${v} terms: ${expr([[a * b, v]])}${term(sg * d * e, v)} = `, expr([[X, v]]), 'expr', { form: 'simplified' }),
+      stp(`Collect the numbers. ${fmt(a * c)}${term(sg * d * f, '')} = `, fmt(C)), stp('So the answer is ', res, 'expr', { form: 'expsimp' })];
+    const traps = [];
+    if (sg < 0) traps.push({ v: expr([[X, v], [a * c + d * f, '']]), msg: `The ${MI}${d} multiplies both terms in its bracket, so ${MI}${d} × ${br(f)} = ${fmt(-d * f)}.` });
+    traps.push({ v: expr([[X, v], [c + sg * f, '']]), msg: 'Each number outside a bracket multiplies BOTH terms inside it.' });
+    return { p: { a, b, c, d, e, f, sg, v }, q: `Expand and simplify ${a}(${br1}) ${sg > 0 ? '+' : MI} ${d}(${br2}).`, ans: { type: 'expr', v: res, form: 'expsimp' }, steps,
+      traps: traps.filter((t) => t.v !== res) };
+  } });
+
+  def('alg-factor', { title: 'Factorising', calc: false, make(r) {
+    const v = r.pick(['x', 'a', 'y', 'p']), form = r.pick(['num', 'num', 'num-rev', 'x', 'hx', 'hx', 'xy']);
+    let a, b, g = 0;
+    do { a = r.int(1, 7); b = r.int(1, 9); } while ((gcd(a, b) !== 1 || (form === 'num-rev' && a === b)) && g++ < 100);
+    const s = r.pick([1, -1]), numOnly = form === 'num' || form === 'num-rev';
+    const h = form === 'x' ? 1 : r.int(2, numOnly ? 9 : 6), hT = term(h, numOnly ? '' : v, true); // the common factor: 3, x or 3x
+    let T1, T2, Q1, Q2;
+    if (form === 'num') { T1 = [h * a, v]; T2 = [s * h * b, '']; Q1 = [a, v]; Q2 = [s * b, '']; }
+    else if (form === 'num-rev') { T1 = [h * b, '']; T2 = [-h * a, v]; Q1 = [b, '']; Q2 = [-a, v]; }
+    else if (form === 'xy') { const w = PAIR[v]; T1 = [h * a, mono([v, w])]; T2 = [s * h * b, v]; Q1 = [a, w]; Q2 = [s * b, '']; }
+    else { T1 = [h * a, mono([v, v])]; T2 = [s * h * b, v]; Q1 = [a, v]; Q2 = [s * b, '']; }
+    const qtxt = expr([T1, T2]), res = `${hT}(${expr([Q1, Q2])})`;
+    const A = (T) => expr([[Math.abs(T[0]), T[1]]]), ty = (T) => (T[1] ? 'expr' : null);
+    const steps = [stp(`The highest common factor of ${A(T1)} and ${A(T2)} is `, hT, numOnly ? null : 'expr'),
+      stp(`${A(T1)} ÷ ${hT} = `, A(Q1), ty(Q1)), stp(`${A(T2)} ÷ ${hT} = `, A(Q2), ty(Q2)),
+      stp(`Put the common factor outside a bracket: ${qtxt} = `, res, 'expr', { form: 'factorised' })];
+    const traps = [];
+    if (form === 'num') traps.push({ v: `${hT}(${expr([[a, v], [s * h * b, '']])})`, msg: `Divide BOTH terms by ${hT}. The second term gives ${h * b} ÷ ${h} = ${b}.` });
+    if (form === 'num' && s < 0) traps.push({ v: `${hT}(${expr([[a, v], [b, '']])})`, msg: `Keep the sign: the second term is ${MI}${h * b}, so it becomes ${MI}${b} inside the bracket.` });
+    return { p: { form, a, b, h, s, v }, q: `Factorise completely ${qtxt}.`, ans: { type: 'expr', v: res, form: 'factorised' }, steps, traps };
+  } });
+
+  /* =========================================================================================
+     G01 to G04 Angles (C4.1, C4.6)
+     ========================================================================================= */
+  def('angle-type', { title: 'Types of angle', calc: false, make(r) {
+    const kind = r.pick(['acute', 'obtuse', 'reflex', 'acute', 'obtuse', 'reflex', 'right angle']);
+    const a = kind === 'acute' ? r.int(5, 89) : kind === 'obtuse' ? r.int(91, 179) : kind === 'reflex' ? r.int(181, 355) : 90;
+    const opts = ['acute', 'right angle', 'obtuse', 'reflex'], traps = [];
+    if (kind === 'reflex') traps.push({ v: opts.indexOf('obtuse'), msg: `Obtuse angles are between 90° and 180°. ${a}° is more than 180°, so it is reflex.` });
+    if (kind === 'obtuse') traps.push({ v: opts.indexOf('reflex'), msg: `Reflex angles are more than 180°. ${a}° is between 90° and 180°, so it is obtuse.` });
+    if (kind === 'acute') traps.push({ v: opts.indexOf('obtuse'), msg: `Obtuse angles are more than 90°. ${a}° is less than 90°, so it is acute.` });
+    return { p: { a }, q: `An angle measures ${a}°. What type of angle is it?`, ans: { type: 'choice', options: opts, answer: opts.indexOf(kind) },
+      steps: [{ t: 'Acute means less than 90°, a right angle is exactly 90°, obtuse is between 90° and 180°, and reflex is more than 180°.' }, { t: `${a}° is `, v: kind, type: 'text' }], traps };
+  } });
+
+  def('angle-line', { title: 'Angles on a line and at a point', calc: false, make(r) {
+    const kind = r.pick(['line2', 'line2', 'abc', 'line3', 'point', 'point', 'cross']), traps = [];
+    let q, res, steps;
+    if (kind === 'line2' || kind === 'abc') {
+      const a = r.intEx(21, 159, [90]); res = 180 - a;
+      q = kind === 'line2' ? `Two angles sit side by side on a straight line. One of them is ${a}°. Find the other angle.`
+        : `ABC is a straight line and BD is a line from B. Angle ABD = ${a}°. Find angle DBC.`;
+      steps = [{ t: `Angles on a straight line add up to 180°, so the angle is 180 ${MI} ${a} = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(360 - a), msg: 'Angles on a straight line add up to 180°. 360° is for angles all the way round a point.' });
+    } else if (kind === 'line3') {
+      const a = r.int(25, 80), b = r.intEx(25, 80, [a]); res = 180 - a - b;
+      q = `Three angles sit side by side on a straight line. Two of them are ${a}° and ${b}°. Find the third angle.`;
+      steps = [{ t: `${a} + ${b} = `, v: fmt(a + b), a: '°' }, { t: `Angles on a straight line add up to 180°, so the third angle is 180 ${MI} ${a + b} = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(360 - a - b), msg: 'Angles on a straight line add up to 180°, not 360°.' });
+    } else if (kind === 'point') {
+      let a, b, g = 0; do { a = r.int(60, 170); b = r.int(50, 160); } while ((360 - a - b < 35 || 360 - a - b > 200 || a === b) && g++ < 100);
+      res = 360 - a - b;
+      q = `Three angles meet at a point. Two of them are ${a}° and ${b}°. Find the third angle.`;
+      steps = [{ t: `${a} + ${b} = `, v: fmt(a + b), a: '°' }, { t: `Angles at a point add up to 360°, so the third angle is 360 ${MI} ${a + b} = `, v: fmt(res), a: '°' }];
+      if (a + b < 180) traps.push({ v: fmt(180 - a - b), msg: 'Angles at a point go all the way round, so they add up to 360°, not 180°.' });
+    } else { // two straight lines crossing
+      const a = r.intEx(25, 155, [90]), opp = r.chance(0.35); res = opp ? a : 180 - a;
+      q = `Two straight lines cross. One of the four angles they make is ${a}°. Find the size of ${opp ? 'the angle vertically opposite it' : 'each angle next to it'}.`;
+      steps = opp ? [{ t: 'Vertically opposite angles are equal, so the angle is ', v: fmt(a), a: '°' }]
+        : [{ t: `An angle next to it sits on a straight line with it, so the angle is 180 ${MI} ${a} = `, v: fmt(res), a: '°' }];
+      traps.push(opp ? { v: fmt(180 - a), msg: 'That is the angle next to it. The vertically opposite angle is across the crossing, and it is equal.' }
+        : { v: fmt(a), msg: 'That is the vertically opposite angle. The angle next to it makes a straight line with it, so the two add up to 180°.' });
+    }
+    return { p: { kind }, q, ans: { type: 'num', v: fmt(res), unit: '°' }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  def('angle-tri', { title: 'Angles in triangles and quadrilaterals', calc: false, make(r) {
+    const kind = r.pick(['tri', 'pqr', 'right', 'iso-top', 'iso-base', 'quad', 'quad']), traps = [];
+    let q, res, steps;
+    if (kind === 'tri' || kind === 'pqr') {
+      let a, b, g = 0; do { a = r.int(25, 100); b = r.int(25, 100); } while ((a + b > 155 || a === b) && g++ < 100);
+      res = 180 - a - b;
+      q = kind === 'tri' ? `Two angles in a triangle are ${a}° and ${b}°. Find the third angle.` : `In triangle PQR, angle PQR = ${a}° and angle QRP = ${b}°. Find angle QPR.`;
+      steps = [{ t: `${a} + ${b} = `, v: fmt(a + b), a: '°' }, { t: `Angles in a triangle add up to 180°, so the third angle is 180 ${MI} ${a + b} = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(360 - a - b), msg: 'Angles in a triangle add up to 180°. 360° is for a quadrilateral.' });
+    } else if (kind === 'right') {
+      const a = r.intEx(15, 75, [45]); res = 90 - a;
+      q = `A right-angled triangle has an angle of ${a}° as well as its right angle. Find the third angle.`;
+      steps = [{ t: `90 + ${a} = `, v: fmt(90 + a), a: '°' }, { t: `Angles in a triangle add up to 180°, so the third angle is 180 ${MI} ${90 + a} = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(180 - a), msg: `Count the right angle too: the three angles are 90°, ${a}° and the one you want.` });
+    } else if (kind === 'iso-top') {
+      const t = 2 * r.intEx(10, 80, [30]); res = (180 - t) / 2;
+      q = `An isosceles triangle has two equal angles. Its third angle is ${t}°. Find the size of one of the equal angles.`;
+      steps = [{ t: `The two equal angles add up to 180 ${MI} ${t} = `, v: fmt(180 - t), a: '°' }, { t: `Each one is ${180 - t} ÷ 2 = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(180 - t), msg: 'That is the two equal angles together. Halve it.' }, { v: fmt(t), msg: 'The angle you were given is the odd one out. The other two are equal to each other, not to it.' });
+    } else if (kind === 'iso-base') {
+      const e = r.intEx(20, 85, [60]); res = 180 - 2 * e;
+      q = `In an isosceles triangle, the two equal angles are each ${e}°. Find the third angle.`;
+      steps = [{ t: `${e} × 2 = `, v: fmt(2 * e), a: '°' }, { t: `Angles in a triangle add up to 180°, so the third angle is 180 ${MI} ${2 * e} = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(180 - e), msg: `There are two angles of ${e}°, so take away ${e}° twice.` });
+    } else {
+      let a, b, c, g = 0; do { a = r.int(50, 140); b = r.int(50, 140); c = r.int(50, 140); } while ((360 - a - b - c < 40 || 360 - a - b - c > 170 || new Set([a, b, c]).size < 3) && g++ < 200);
+      res = 360 - a - b - c;
+      q = `Three angles of a quadrilateral are ${a}°, ${b}° and ${c}°. Find the fourth angle.`;
+      steps = [{ t: `${a} + ${b} + ${c} = `, v: fmt(a + b + c), a: '°' }, { t: `Angles in a quadrilateral add up to 360°, so the fourth angle is 360 ${MI} ${a + b + c} = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(360 - a - b), msg: 'Take away all three angles you know.' });
+    }
+    return { p: { kind }, q, ans: { type: 'num', v: fmt(res), unit: '°' }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  // the angle facts for parallel lines: how two angles are related, and the reason in words
+  const REL = {
+    alt: { says: 'are alternate angles', eq: true, why: 'Alternate angles are equal' },
+    corr: { says: 'are corresponding angles', eq: true, why: 'Corresponding angles are equal' },
+    co: { says: 'are co-interior angles', eq: false, why: 'Co-interior angles add up to 180°' },
+    vo: { says: 'are vertically opposite angles', eq: true, why: 'Vertically opposite angles are equal' },
+    line: { says: 'sit side by side on a straight line', eq: false, why: 'Angles on a straight line add up to 180°' },
+  };
+  def('angle-parallel', { title: 'Angles and parallel lines', calc: false, make(r) {
+    const two = r.chance(0.6), a = r.intEx(35, 145, [90]), traps = [];
+    const start = 'Two parallel lines are crossed by a third straight line.';
+    const link = (rel, known, name) => (REL[rel].eq ? { t: `${REL[rel].why}, so ${name} = `, v: fmt(known) } : { t: `${REL[rel].why}, so ${name} = 180 ${MI} ${known} = `, v: fmt(180 - known) });
+    const go = (rel, x) => (REL[rel].eq ? x : 180 - x);
+    let q, res, steps;
+    if (!two) {
+      const rel = r.pick(['alt', 'corr', 'co', 'co']);
+      res = go(rel, a);
+      q = `${start} Angles p and q ${REL[rel].says}. Angle p = ${a}°. Find angle q.`;
+      steps = [Object.assign(link(rel, a, 'q'), { a: '°' })];
+      traps.push({ v: fmt(180 - res), msg: REL[rel].eq ? `${REL[rel].why}, so q is the same as p.` : 'Co-interior angles are not equal: they add up to 180°.' });
+    } else {
+      const PAR = ['alt', 'corr', 'co']; // at least one step uses the parallel lines
+      let r1, r2, g = 0;
+      do { r1 = r.pick(['alt', 'corr', 'co', 'vo']); r2 = r.pick(['alt', 'corr', 'co', 'vo', 'line', 'line']); }
+      while (((!PAR.includes(r1) && !PAR.includes(r2)) || r1 === r2) && g++ < 100);
+      const x = go(r1, a); res = go(r2, x);
+      const s2 = r2 === 'line' ? `Angles x and y ${REL.line.says}.` : `Angles x and y ${REL[r2].says}.`;
+      q = `${start} Angle x and an angle of ${a}° ${REL[r1].says}. ${s2} Find angle y.`;
+      steps = [Object.assign(link(r1, a, 'x'), { a: '°' }), Object.assign(link(r2, x, 'y'), { a: '°' })];
+      if (!REL[r2].eq) traps.push({ v: fmt(x), msg: `That is angle x. ${REL[r2].why}, so y = 180° ${MI} x.` });
+      else traps.push({ v: fmt(180 - x), msg: `${REL[r2].why}, so y is the same size as x.` });
+      if (!REL[r1].eq) traps.push({ v: fmt(go(r2, a)), msg: `Find x first. ${REL[r1].why}, so x is not ${a}°.` });
+    }
+    return { p: { two, a }, q, ans: { type: 'num', v: fmt(res), unit: '°' }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  const POLY = { 5: ['a', 'pentagon'], 6: ['a', 'hexagon'], 8: ['an', 'octagon'], 10: ['a', 'decagon'] };
+  const regName = (n) => (POLY[n] ? `regular ${POLY[n][1]}` : `regular polygon with ${n} sides`);
+  def('angle-polygon', { title: 'Angles in polygons', calc: false, make(r) {
+    const kind = r.pick(['ext', 'int', 'int', 'sum', 'sides-ext', 'sides-int']), traps = [];
+    const n = kind === 'sum' ? r.int(5, 12) : r.pick(kind === 'sides-int' ? [5, 6, 8, 9, 10, 12, 15, 18, 20] : [5, 6, 8, 9, 10, 12, 15, 18, 20, 24, 30, 36]);
+    const e = 360 / n, i = 180 - e;
+    let q, res, steps, unit = '°';
+    if (kind === 'ext') {
+      res = e; q = `Find the size of each exterior angle of a ${regName(n)}.`;
+      steps = [{ t: `The exterior angles of a polygon add up to 360°, and a regular polygon has ${n} equal ones, so each is 360 ÷ ${n} = `, v: fmt(e), a: '°' }];
+      traps.push({ v: fmt(i), msg: 'That is the interior angle. Each exterior angle is 360° divided by the number of sides.' });
+    } else if (kind === 'int') {
+      res = i; q = `Find the size of each interior angle of a ${regName(n)}.`;
+      steps = [{ t: `Each exterior angle is 360 ÷ ${n} = `, v: fmt(e), a: '°' }, { t: `An interior and an exterior angle sit on a straight line, so each interior angle is 180 ${MI} ${e} = `, v: fmt(i), a: '°' }];
+      traps.push({ v: fmt(e), msg: 'That is the exterior angle. Take it away from 180° to get the interior angle.' });
+    } else if (kind === 'sum') {
+      res = (n - 2) * 180; q = `Find the sum of the interior angles of ${POLY[n] ? `${POLY[n][0]} ${POLY[n][1]}` : `a polygon with ${n} sides`}.`;
+      steps = [{ t: `Lines from one corner split a polygon with ${n} sides into ${n} ${MI} 2 = `, v: fmt(n - 2), a: ' triangles' }, { t: `${n - 2} × 180 = `, v: fmt(res), a: '°' }];
+      traps.push({ v: fmt(n * 180), msg: `A polygon with ${n} sides makes ${n - 2} triangles, not ${n}: (number of sides ${MI} 2) × 180°.` });
+    } else if (kind === 'sides-ext') {
+      res = n; unit = ''; q = `Each exterior angle of a regular polygon is ${e}°. How many sides does it have?`;
+      steps = [{ t: `The exterior angles add up to 360°, so the number of sides is 360 ÷ ${e} = `, v: fmt(n) }];
+      if (180 % e === 0 && 180 / e > 2) traps.push({ v: fmt(180 / e), msg: 'The exterior angles add up to 360°, not 180°.' });
+    } else {
+      res = n; unit = ''; q = `Each interior angle of a regular polygon is ${i}°. How many sides does it have?`;
+      steps = [{ t: `Each exterior angle is 180 ${MI} ${i} = `, v: fmt(e), a: '°' }, { t: `The exterior angles add up to 360°, so the number of sides is 360 ÷ ${e} = `, v: fmt(n) }];
+      traps.push({ v: fmt(e), msg: 'That is the exterior angle. The number of sides is 360° divided by it.' });
+    }
+    return { p: { kind, n }, q, ans: unit ? { type: 'num', v: fmt(res), unit } : { type: 'num', v: fmt(res) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
   /* =========================================================================================
      Answer checking
      ========================================================================================= */
@@ -1015,8 +1290,17 @@
       if (!got) return { ok: false, msg: 'That could not be read as an expression. Check the brackets and signs.' };
       const tr = trapFor((v) => { const p = parseExpr(v); return p && polyEq(p, got); });
       if (!polyEq(want, got)) return { ok: false, msg: tr ? tr.msg : '' };
-      if (ans.form === 'expanded' && /[()]/.test(t)) return { ok: false, nearly: true, msg: 'That is equal, but the bracket is still there. Multiply it out.' };
-      if (ans.form === 'simplified' && topTerms(raw) > topTerms(ans.v)) return { ok: false, nearly: true, msg: 'Equal, but not fully simplified. Collect the like terms.' };
+      if ((ans.form === 'expanded' || ans.form === 'expsimp') && /[()]/.test(t)) return { ok: false, nearly: true, msg: 'That is equal, but the bracket is still there. Multiply it out.' };
+      if ((ans.form === 'simplified' || ans.form === 'expsimp') && topTerms(raw) > topTerms(ans.v)) return { ok: false, nearly: true, msg: 'Equal, but not fully simplified. Collect the like terms.' };
+      if (ans.form === 'factorised') { // a common factor, then one bracket, with nothing left in common inside the bracket
+        const m = t.replace(/\s+/g, '').match(/^(-?\d*(?:[a-zA-Z](?:\^\d+|[²³])?)*)\((.+)\)$/);
+        const inner = m && m[1] !== '' && m[1] !== '-' ? parseExpr(m[2]) : null;
+        if (!inner || Object.keys(inner).length < 2) return { ok: false, nearly: true, msg: 'That is equal, but it is not factorised. Write the common factor, then a bracket, like 3(2x + 5).' };
+        const keys = Object.keys(inner), vars = (k) => (k ? k.split('*').map((x) => x.split('^')[0]) : []);
+        let g = 0;
+        for (const k of keys) { if (inner[k][1] !== 1) { g = 1; break; } g = gcd(g, inner[k][0]); }
+        if (g > 1 || vars(keys[0]).some((x) => keys.every((k) => vars(k).includes(x)))) return { ok: false, nearly: true, msg: 'Equal, but not fully factorised: the terms inside the bracket still have a common factor.' };
+      }
       return { ok: true };
     }
     // numbers
@@ -1038,7 +1322,7 @@
   /* what kind of keypad a question needs */
   function keypad(ans) {
     if (ans.type === 'choice') return null;
-    if (ans.type === 'expr') { const letters = [...new Set((ans.v.match(/[a-zπ]/gi) || []))]; return { kind: 'expr', letters }; }
+    if (ans.type === 'expr') { const letters = [...new Set((ans.v.match(/[a-zπ]/gi) || []))]; return { kind: 'expr', letters, sq: /[²^]/.test(ans.v) }; }
     if (ans.type === 'ratio') return { kind: 'ratio' };
     if (ans.type === 'pf') return { kind: 'pf' };
     return { kind: 'num' };

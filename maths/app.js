@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261204-114008';
+const VERSION = '20261204-153009';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -660,7 +660,7 @@ function bindKP(holder, kind, submit) { KP = { holder, kind: kind || { kind: 'nu
 const kpShow = (t) => (t ? esc(t) : '<span class="ph">Type your answer</span>');
 function keypadHTML(kind, typed, opts = {}) {
   const k = kind || { kind: 'num' };
-  const extra = k.kind === 'expr' ? (k.letters || []).concat(['+', '(', ')']) : k.kind === 'ratio' ? [':'] : k.kind === 'pf' ? ['×', '^'] : [];
+  const extra = k.kind === 'expr' ? (k.letters || []).concat(k.sq ? ['²'] : [], ['+', '(', ')']) : k.kind === 'ratio' ? [':'] : k.kind === 'pf' ? ['×', '^'] : [];
   const key = (x, cls = '') => `<button type="button" class="kk ${cls}" data-action="kp" data-k="${esc(x)}">${x === 'space' ? 'space' : x === 'back' ? '⌫' : esc(x)}</button>`;
   const rows = [['7', '8', '9', 'back'], ['4', '5', '6', '/'], ['1', '2', '3', '−'], ['0', '.', 'space']];
   const hint = opts.hint !== false && k.kind === 'num' ? '<p class="tiny muted kp-hint">Fractions: 3/4. Mixed numbers: 2 3/4, with a space. Negatives: − first.</p>' : k.kind === 'pf' ? '<p class="tiny muted kp-hint">Like 2 × 2 × 3, or 2^2 × 3 for powers.</p>' : k.kind === 'ratio' ? '<p class="tiny muted kp-hint">Like 2:3, with a colon between the parts.</p>' : '';
@@ -688,7 +688,7 @@ const MP = (s) => String(s == null ? '' : s).replace(/\{f:([^|{}]+)\|([^{}]+)\}/
 function ansPlain(inst) {
   const a = inst.ans;
   if (a.type === 'choice') return MP(a.options[a.answer]);
-  return `${a.money ? '$' : ''}${MP(G.showVal(a.money ? moneyTxt(a.v) : a.v, a.type))}${a.unit ? (a.unit === '%' ? '%' : ' ' + a.unit) : ''}`;
+  return `${a.money ? '$' : ''}${MP(G.showVal(a.money ? moneyTxt(a.v) : a.v, a.type))}${a.unit ? (/^[%°]$/.test(a.unit) ? a.unit : ' ' + a.unit) : ''}`;
 }
 
 /* ---------------- questions from the generators ---------------- */
@@ -697,7 +697,7 @@ function ansText(inst) {
   // the right answer as HTML, named by its value (never by a letter)
   const a = inst.ans;
   if (a.type === 'choice') return `<b>${M(a.options[a.answer])}</b>`;
-  const u = a.unit ? (a.unit === '%' ? '%' : ` ${esc(a.unit)}`) : '';
+  const u = a.unit ? (/^[%°]$/.test(a.unit) ? a.unit : ` ${esc(a.unit)}`) : '';
   return `<b>${a.money ? '$' : ''}${M(G.showVal(a.money ? moneyTxt(a.v) : a.v, a.type))}${u}</b>`;
 }
 const stepVal = (st) => (st.v === undefined ? '' : `<b class="v">${M(G.showVal(st.v, st.type))}</b>`);
@@ -716,7 +716,7 @@ function answerArea(h, pickAction, opts = {}) {
       return `<button class="opt ${cls}" data-action="${pickAction}" data-k="${k}" ${h.res && !opts.select ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${M(o)}</span></button>`;
     }).join('')}</div>`;
   }
-  if (h.res && !opts.select) return `<p class="given small">You wrote: <b>${a.money ? '$' : ''}${esc(h.given)}${a.unit ? (a.unit === '%' ? '%' : ' ' + esc(a.unit)) : ''}</b></p>`;
+  if (h.res && !opts.select) return `<p class="given small">You wrote: <b>${a.money ? '$' : ''}${esc(h.given)}${a.unit ? (/^[%°]$/.test(a.unit) ? a.unit : ' ' + esc(a.unit)) : ''}</b></p>`;
   return `${h.nearly ? `<div class="nearly small"><b>Nearly.</b> ${esc(h.nearly)}</div>` : ''}${keypadHTML(G.keypad(a), h.typed, { unit: a.unit, money: a.money, label: opts.label, hint: opts.hint })}`;
 }
 function markGen(h, raw) {
@@ -1170,7 +1170,7 @@ function workedHTML(lesson) {
       input = `<div class="why"><b class="bad">Not quite.</b> It is ${M(G.showVal(st.v, st.type))}. Look at the step again and see where that comes from.</div>
         <div class="step-nav"><button class="btn" data-action="f-cont">Carry on →</button></div>`;
     } else {
-      const ansLike = st.type === 'text' && inst.ans.type === 'choice' ? inst.ans : { type: st.type || 'num', v: st.v, n: inst.ans.n };
+      const ansLike = st.type === 'text' && inst.ans.type === 'choice' ? inst.ans : { type: st.type || 'num', v: st.v, n: inst.ans.n, form: st.form };
       f.h = f.h && f.h.j === cur ? f.h : { j: cur, inst: { ans: ansLike, traps: [] }, typed: '' };
       input = `${f.tries ? '<div class="nearly small"><b>Not quite.</b> Have another look at the step and try again.</div>' : ''}${answerArea(f.h, 'f-pick', { label: 'Check this step' })}`;
       if (ansLike.type !== 'choice') bindKP(f.h, G.keypad(ansLike), () => submitBlank());
@@ -2088,7 +2088,7 @@ document.addEventListener('keydown', (ev) => {
   else if (/^[0-9./]$/.test(k)) x = k;
   else if (kind === 'pf' && (k === '*' || k === 'x' || k === 'X' || k === '^')) x = k === '^' ? '^' : '×';
   else if (kind === 'ratio' && k === ':') x = ':';
-  else if (kind === 'expr' && /^[a-zA-Z+()]$/.test(k)) x = k;
+  else if (kind === 'expr' && /^[a-zA-Z+()^²]$/.test(k)) x = k;
   if (x) { ev.preventDefault(); kpPress(x); }
 });
 // which kinds of help she opens in the panel after a miss (toggle does not bubble, so listen while capturing)
