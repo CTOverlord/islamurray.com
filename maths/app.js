@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261206-180748';
+const VERSION = '20261207-123028';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -657,13 +657,15 @@ function lessonsSinceQuiz() {
    A physical keyboard works too, on a computer. */
 let KP = null; // the keypad on screen: { holder: object with .typed, kind, submit() }
 function bindKP(holder, kind, submit) { KP = { holder, kind: kind || { kind: 'num' }, submit }; }
-const kpShow = (t) => (t ? esc(t) : '<span class="ph">Type your answer</span>');
+const SF_KEY = '× 10ⁿ'; // standard form: the number, then this key, then the power
+const supTyped = (t) => esc(t).replace(/\^(−?[0-9]*)/g, (m, d) => (d ? `<sup>${d}</sup>` : '<sup class="ph">□</sup>')); // a power typed with ^ shows raised: x^12 as x¹²
+const kpShow = (t) => (t ? supTyped(t) : '<span class="ph">Type your answer</span>');
 function keypadHTML(kind, typed, opts = {}) {
   const k = kind || { kind: 'num' };
-  const extra = k.kind === 'expr' ? (k.letters || []).concat(k.sq ? ['²'] : [], ['+', '(', ')']) : k.kind === 'ratio' ? [':'] : k.kind === 'pf' ? ['×', '^'] : k.kind === 'list' || k.kind === 'pair' ? [','] : [];
+  const extra = k.kind === 'expr' ? (k.letters || []).concat(k.pow ? ['^'] : k.sq ? ['²'] : [], ['+', '(', ')']) : k.kind === 'ratio' ? [':'] : k.kind === 'pf' ? ['×', '^'] : k.kind === 'sf' ? [SF_KEY] : k.kind === 'list' || k.kind === 'pair' ? [','] : [];
   const key = (x, cls = '') => `<button type="button" class="kk ${cls}" data-action="kp" data-k="${esc(x)}">${x === 'space' ? 'space' : x === 'back' ? '⌫' : esc(x)}</button>`;
   const rows = [['7', '8', '9', 'back'], ['4', '5', '6', '/'], ['1', '2', '3', '−'], ['0', '.', 'space']];
-  const hint = opts.hint !== false && k.kind === 'num' ? '<p class="tiny muted kp-hint">Fractions: 3/4. Mixed numbers: 2 3/4, with a space. Negatives: − first.</p>' : k.kind === 'pf' ? '<p class="tiny muted kp-hint">Like 2 × 2 × 3, or 2^2 × 3 for powers.</p>' : k.kind === 'ratio' ? '<p class="tiny muted kp-hint">Like 2:3, with a colon between the parts.</p>' : k.kind === 'list' ? '<p class="tiny muted kp-hint">Commas between the numbers, like −1, 0, 1.</p>' : k.kind === 'pair' ? '<p class="tiny muted kp-hint">x first, then a comma, then y: like 3, −2.</p>' : '';
+  const hint = opts.hint !== false && k.kind === 'num' ? '<p class="tiny muted kp-hint">Fractions: 3/4. Mixed numbers: 2 3/4, with a space. Negatives: − first.</p>' : k.kind === 'pf' ? '<p class="tiny muted kp-hint">Like 2 × 2 × 3, or 2^2 × 3 for powers.</p>' : k.kind === 'ratio' ? '<p class="tiny muted kp-hint">Like 2:3, with a colon between the parts.</p>' : k.kind === 'list' ? '<p class="tiny muted kp-hint">Commas between the numbers, like −1, 0, 1.</p>' : k.kind === 'pair' ? '<p class="tiny muted kp-hint">x first, then a comma, then y: like 3, −2.</p>' : k.kind === 'sf' ? '<p class="tiny muted kp-hint">Like 3.2 × 10⁻⁴: type 3.2, tap × 10ⁿ, then type the power.</p>' : k.kind === 'expr' && k.pow ? '<p class="tiny muted kp-hint">Powers: tap ^, then the power. x^5 shows as x⁵.</p>' : '';
   return `<div class="keypad">
     <div class="kp-row-display">${opts.money ? '<span class="kp-unit">$</span>' : ''}<div class="kp-display" id="kp-display" aria-live="polite">${kpShow(typed)}</div>${opts.unit ? `<span class="kp-unit">${esc(opts.unit)}</span>` : ''}</div>
     ${hint}
@@ -674,9 +676,10 @@ function keypadHTML(kind, typed, opts = {}) {
 function kpPress(x) {
   if (!KP) return;
   let t = KP.holder.typed || '';
-  if (x === 'back') t = t.slice(0, -1);
+  if (x === 'back') t = / × 10\^$/.test(t) ? t.replace(/ × 10\^$/, '') : t.slice(0, -1); // the × 10ⁿ key goes in one tap, never leaving "80 × 1" (found in testing, 7 Dec 2026)
   else if (x === 'space') { if (t && !t.endsWith(' ')) t += ' '; }
   else if (x === ',') t = t.replace(/\s+$/, '') + ', ';
+  else if (x === SF_KEY) t = t.replace(/\s+$/, '') + ' × 10^';
   else t += x;
   KP.holder.typed = t.slice(0, 40);
   const d = document.getElementById('kp-display');
@@ -717,7 +720,7 @@ function answerArea(h, pickAction, opts = {}) {
       return `<button class="opt ${cls}" data-action="${pickAction}" data-k="${k}" ${h.res && !opts.select ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${M(o)}</span></button>`;
     }).join('')}</div>`;
   }
-  if (h.res && !opts.select) return `<p class="given small">You wrote: <b>${a.money ? '$' : ''}${esc(h.given)}${a.unit ? (/^[%°]$/.test(a.unit) ? a.unit : ' ' + esc(a.unit)) : ''}</b></p>`;
+  if (h.res && !opts.select) return `<p class="given small">You wrote: <b>${a.money ? '$' : ''}${supTyped(h.given)}${a.unit ? (/^[%°]$/.test(a.unit) ? a.unit : ' ' + esc(a.unit)) : ''}</b></p>`;
   return `${h.nearly ? `<div class="nearly small"><b>Nearly.</b> ${esc(h.nearly)}</div>` : ''}${keypadHTML(G.keypad(a), h.typed, { unit: a.unit, money: a.money, label: opts.label, hint: opts.hint })}`;
 }
 function markGen(h, raw) {
@@ -2090,6 +2093,7 @@ document.addEventListener('keydown', (ev) => {
   else if (kind === 'pf' && (k === '*' || k === 'x' || k === 'X' || k === '^')) x = k === '^' ? '^' : '×';
   else if (kind === 'ratio' && k === ':') x = ':';
   else if (kind === 'expr' && /^[a-zA-Z+()^²]$/.test(k)) x = k;
+  else if (kind === 'sf' && /^[*xXeE^]$/.test(k)) x = SF_KEY;
   if (x) { ev.preventDefault(); kpPress(x); }
 });
 // which kinds of help she opens in the panel after a miss (toggle does not bubble, so listen while capturing)

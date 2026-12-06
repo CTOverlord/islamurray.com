@@ -324,6 +324,7 @@ body.in-run .toast, body.parent .toast { bottom: calc(20px + env(safe-area-inset
 .fr > span:last-child { padding: 0 .15em; }
 .mx { white-space: nowrap; }
 .eqf { white-space: nowrap; } /* "= fraction" stays on one line; a no-break space keeps the letter before it */
+.nw { white-space: nowrap; } /* a fraction in brackets stays with its brackets and its power: ({2/5})⁻² */
 /* {tb:...} small tables and {sl:...} stem-and-leaf diagrams, inside question text (spans, so they are valid inside a paragraph) */
 .tb { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 10px 0; font-size: .92em; } /* the rows sit in an anonymous table; a table too wide for the phone scrolls sideways instead of spilling out of its card */
 .tb .tr { display: table-row; }
@@ -349,6 +350,8 @@ ol.work li.now { font-weight: 600; }
 .kp-row-display { display: flex; align-items: center; gap: 8px; }
 .kp-display { flex: 1; min-height: 52px; padding: 10px 14px; border: 2px solid var(--accent); border-radius: 14px; background: var(--panel); font-size: 1.35rem; font-weight: 700; letter-spacing: .02em; white-space: pre-wrap; word-break: break-all; }
 .kp-display .ph { color: var(--dim); font-weight: 500; font-size: 1rem; }
+.kp-display sup.ph { font-size: .7em; }
+sup { line-height: 0; white-space: nowrap; } /* a power never makes its line taller, and never splits: 3^{2(x + 2)} */
 .kp-unit { font-size: 1.2rem; font-weight: 700; color: var(--dim); }
 .kp-hint { margin-top: 6px; }
 .kp-extra { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 8px; margin-top: 10px; }

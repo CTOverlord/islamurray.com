@@ -59,7 +59,7 @@
     return `${n < 0 ? MI : ''}${w} ${r}/${d}`;
   }
   const mixM = (w, n, d) => `{${w} ${n}/${d}}`;
-  const sup = (n) => String(n).split('').map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+c]).join('');
+  const sup = (n) => String(n).split('').map((c) => (c === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[+c])).join(''); // 2⁵, 10⁻³
 
   /* algebra terms: coefficient and letter(s) shown the usual way (x, −x, 3x, −3x) */
   function term(c, v, first) {
@@ -794,7 +794,7 @@
     const kind = r.pick(['pow', 'pow', 'mix']);
     if (kind === 'pow') { const [a, n] = r.pick([[2, 4], [2, 5], [2, 6], [3, 3], [3, 4], [5, 3], [10, 4], [10, 5], [4, 3], [6, 2], [2, 3]]);
       return { p: { kind, a, n }, q: `Work out ${a}${sup(n)}.`, ans: { type: 'num', v: fmt(a ** n) },
-        steps: [{ t: `${a}${sup(n)} means ${n} ${a}s multiplied together: ${Array(n).fill(a).join(' × ')} = `, v: fmt(a ** n) }],
+        steps: [{ t: `${a}${sup(n)} means ${['', 'one', 'two', 'three', 'four', 'five', 'six'][n]} ${a}s multiplied together: ${Array(n).fill(a).join(' × ')} = `, v: fmt(a ** n) }],
         traps: [{ v: fmt(a * n), msg: `${a}${sup(n)} is not ${a} × ${n}. The small ${n} says how many ${a}s to multiply.` }].filter((t) => t.v !== fmt(a ** n)) };
     }
     const s = r.int(2, 9), c = r.pick([2, 3, 4, 5]), plus = r.chance(0.5);
@@ -2531,11 +2531,721 @@
   } });
 
   /* =========================================================================================
+     N13 to N15 Indices (C1.7, C2.4; fractional powers E1.7, E2.4)
+     ========================================================================================= */
+  const pw = (b, e) => `${b}${sup(e)}`; // 2⁻³, x⁵
+  const powVal = (a, e) => (e >= 0 ? fmt(a ** e) : `1/${a ** -e}`); // the exact value of a to the power e, as value text
+  const numVal = (v) => { const p = parseNum(v); return p ? p.f[0] / p.f[1] : NaN; };
+  const dropSame = (ans, traps) => uniq(ans, traps).filter((t) => Math.abs(numVal(t.v) - numVal(ans)) > 1e-12); // no common mistake that is worth the right answer
+  const NEG_POW = [[2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [2, 6], [3, 1], [3, 2], [3, 3], [3, 4], [4, 1], [4, 2], [4, 3], [5, 1], [5, 2], [5, 3], [6, 2], [7, 2], [8, 2], [9, 2], [10, 1], [10, 2], [10, 3]];
+
+  def('idx-value', { title: 'Zero and negative powers', calc: false, make(r) {
+    const kind = r.pick(['zero', 'neg', 'neg', 'neg', 'frac', 'frac', 'ten']), ask = r.pick(['Work out', 'Find the value of']);
+    if (kind === 'zero') {
+      const b = r.pick([2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 100]), k = r.pick([1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      const first = { t: `Any number except 0 to the power 0 is 1, so ${pw(b, 0)} = `, v: '1' };
+      if (k === 1) {
+        return { p: { kind, b, k }, q: `${ask} ${pw(b, 0)}.`, ans: { type: 'num', v: '1' }, steps: [first],
+          traps: [{ v: '0', msg: 'A power of 0 does not make the answer 0. Any number except 0 to the power 0 is 1.' }, { v: fmt(b), msg: `That is ${pw(b, 1)}, which is ${b}. A power of 0 gives 1.` }] };
+      }
+      return { p: { kind, b, k }, q: `${ask} ${k} × ${pw(b, 0)}.`, ans: { type: 'num', v: fmt(k) }, steps: [first, { t: `${k} × 1 = `, v: fmt(k) }],
+        traps: [{ v: '0', msg: `${pw(b, 0)} is 1, not 0, so the answer is ${k} × 1.` }, { v: fmt(k * b), msg: `${pw(b, 0)} is 1, not ${b}. Any number except 0 to the power 0 is 1.` }, { v: '1', msg: `${pw(b, 0)} = 1, but it is multiplied by ${k}.` }] };
+    }
+    if (kind === 'neg') {
+      const [a, n] = r.pick(NEG_POW), P = a ** n;
+      const steps = [{ t: `A negative power means 1 divided by the positive power: ${pw(a, -n)} = {f:1|${pw(a, n)}}` }];
+      if (n > 1) steps.push({ t: `${pw(a, n)} = ${Array(n).fill(a).join(' × ')} = `, v: fmt(P) });
+      steps.push({ t: `So ${pw(a, -n)} = `, v: `1/${P}` });
+      const traps = [{ v: fmt(-P), msg: `A negative power does not make the answer negative. ${pw(a, -n)} is 1 divided by ${pw(a, n)}.` },
+        { v: fmt(P), msg: `That is ${pw(a, n)}. The minus sign in the power means 1 divided by it.` }];
+      if (a * n !== P) traps.push({ v: fmt(-a * n), msg: `The power does not multiply the number: ${pw(a, -n)} is 1 divided by ${pw(a, n)}.` }, { v: `1/${a * n}`, msg: `${pw(a, n)} is ${Array(n).fill(a).join(' × ')}, not ${a} × ${n}.` });
+      return { p: { kind, a, n }, q: `${ask} ${pw(a, -n)}.`, ans: { type: 'num', v: `1/${P}` }, steps, traps: dropSame(`1/${P}`, traps) };
+    }
+    if (kind === 'frac') {
+      let p, q, n, g = 0;
+      do { q = r.int(2, 6); p = r.int(1, q + 2); n = r.pick([1, 2, 2, 2, 3]); } while ((p === q || gcd(p, q) !== 1 || p ** n > 125 || q ** n > 216) && g++ < 200);
+      const base = `({${p}/${q}})`, flip = p === 1 ? `${q}` : `({${q}/${p}})`, res = fv(F(q ** n, p ** n));
+      const steps = n === 1 ? [{ t: `A power of ${MI}1 turns the fraction upside down: ${base}${sup(-1)} = `, v: res }]
+        : [{ t: `A negative power turns the fraction upside down: ${base}${sup(-n)} = ${flip}${sup(n)}` },
+          { t: p === 1 ? `${q}${sup(n)} = ` : `${flip}${sup(n)} = {f:${q}${sup(n)}|${p}${sup(n)}} = `, v: res }];
+      const traps = [{ v: fv(F(p ** n, q ** n)), msg: `The minus sign in the power turns the fraction upside down first, so work with ${p === 1 ? q : `{${q}/${p}}`}.` },
+        { v: fv(F(-(q ** n), p ** n)), msg: 'A negative power does not make the answer negative. It turns the fraction upside down.' }];
+      if (n > 1) traps.push({ v: fv(F(q, p)), msg: `Upside down is right, but the power ${n} still applies to the top and the bottom.` });
+      return { p: { kind, p, q, n }, q: `${ask} ${base}${sup(-n)}.`, ans: { type: 'num', v: res }, steps, traps: dropSame(res, traps) };
+    }
+    const n = r.int(1, 4), res = decStr(1, -n), T = 10 ** n;
+    return { p: { kind, n }, q: `Write ${pw(10, -n)} as a decimal.`, ans: { type: 'num', v: res, form: 'dec' },
+      steps: [{ t: `${pw(10, -n)} = {f:1|${pw(10, n)}} = {1/${T}}` }, { t: `As a decimal, {1/${T}} = `, v: res }],
+      traps: [{ v: decStr(1, -n - 1), msg: `{1/${T}} = ${res}: the 1 is ${n === 1 ? 'in the first place' : `${n} places`} after the decimal point.` },
+        { v: fmt(-T), msg: 'A negative power does not make the number negative. It makes it small: 1 divided by a power of 10.' }] };
+  } });
+
+  const POS_POW = { 2: 9, 3: 6, 4: 4, 5: 4, 6: 3, 7: 3, 8: 3, 9: 3 }; // the highest power of each number kept at 1000 or less
+  def('idx-find', { title: 'Finding an unknown power', calc: false, make(r) {
+    const kind = r.pick(['pos', 'pos', 'neg', 'neg', 'neg', 'zero', 'ten']);
+    let a, k, N, steps, traps = [];
+    if (kind === 'ten') {
+      a = 10; k = r.pick([-4, -3, -2, -1, 2, 3, 4, 5, 6]); N = decStr(1, k);
+      if (k > 0) {
+        steps = [{ t: `${N} is 1 followed by ${k} zeros, so ${N} = ${pw(10, k)}` }, { t: 'So n = ', v: fmt(k) }];
+        traps.push({ v: fmt(k + 1), msg: `Count the zeros, not the digits: ${N} has ${k} zeros, so it is ${pw(10, k)}.` }, { v: fmt(-k), msg: 'A number bigger than 1 is a positive power of 10.' });
+      } else {
+        steps = [{ t: `${N} = {1/${10 ** -k}} = {f:1|${pw(10, -k)}} = ${pw(10, k)}` }, { t: 'So n = ', v: fmt(k) }];
+        traps.push({ v: fmt(-k), msg: 'A number less than 1 is a negative power of 10.' });
+        if (k < -1) traps.push({ v: fmt(k + 1), msg: `Count the places to the 1, not the zeros: ${N} = {1/${10 ** -k}} = ${pw(10, k)}.` });
+      }
+    } else {
+      a = r.pick([2, 2, 3, 3, 4, 5, 6, 7, 8, 9]);
+      if (kind === 'zero') {
+        k = 0; N = '1';
+        steps = [{ t: `Any number except 0 to the power 0 is 1: ${pw(a, 0)} = 1` }, { t: 'So n = ', v: '0' }];
+        traps.push({ v: '1', msg: `${pw(a, 1)} = ${a}, not 1. The power that gives 1 is 0.` });
+      } else if (kind === 'pos') {
+        k = r.int(2, POS_POW[a]); N = fmt(a ** k);
+        steps = [{ t: `${Array(k).fill(a).join(' × ')} = ${N}, so ${N} = ${pw(a, k)}` }, { t: `${a}^n = ${pw(a, k)}, so n = `, v: fmt(k) }];
+        if ((a ** k / a) !== k) traps.push({ v: fmt(a ** k / a), msg: `${a}^n means ${a} multiplied by itself n times, not ${a} × n. Count how many ${a}s multiply to make ${N}.` });
+      } else {
+        k = -r.int(1, POS_POW[a]); const P = a ** -k; N = `{1/${P}}`;
+        steps = [{ t: `${P} = ${pw(a, -k)}, so ${N} = {f:1|${pw(a, -k)}}` }, { t: `1 divided by a power is a negative power: {f:1|${pw(a, -k)}} = ${pw(a, k)}` }, { t: 'So n = ', v: fmt(k) }];
+        traps.push({ v: fmt(-k), msg: `${N} is 1 divided by ${pw(a, -k)}, and that is a negative power: ${pw(a, k)}.` });
+      }
+    }
+    return { p: { kind, a, k }, q: `Find the value of n when ${a}^n = ${N}.`, ans: { type: 'num', v: fmt(k) }, steps, traps: dropSame(fmt(k), traps) };
+  } });
+
+  const LAW_LIM = { 2: [-4, 6], 3: [-3, 4], 5: [-3, 3], 10: [-3, 4] }; // the powers whose values stay easy to work out
+  def('idx-law', { title: 'The rules of indices with numbers', calc: false, make(r) {
+    const kind = r.pick(['mul', 'mul', 'div', 'div', 'pow', 'findm', 'findd', 'findp']), ask = r.pick(['Work out', 'Find the value of']);
+    const a = r.pick([2, 2, 2, 3, 3, 5, 10]), [lo, hi] = LAW_LIM[a], inLim = (e) => e >= lo && e <= hi, nz = (x, y) => r.intEx(x, y, [0, 1]); // no power of 1 in a question: 3¹ is written 3
+    const ok = (e) => Math.abs(e) <= (a === 2 ? 12 : a === 3 ? 8 : 6); // a common-mistake value that is still a believable number
+    let p, q, s, g = 0, q2, steps, traps = [], v;
+    if (kind === 'mul' || kind === 'findm') {
+      do { p = nz(-5, 8); q = nz(-5, 8); s = p + q; } while ((!inLim(s) || (kind === 'findm' && q === 1)) && g++ < 300);
+      if (kind === 'mul') {
+        q2 = `${ask} ${pw(a, p)} × ${pw(a, q)}.`; v = powVal(a, s);
+        steps = [{ t: `Same number, so add the powers: ${fmt(p)} + ${br(q)} = `, v: fmt(s) }, { t: `${pw(a, s)} = `, v }];
+        if (ok(p * q)) traps.push({ v: powVal(a, p * q), msg: `When you multiply powers of the same number, add the powers: ${fmt(p)} + ${br(q)} = ${fmt(s)}.` });
+        if (s !== 0) traps.push({ v: powVal(a, -s), msg: `Check the signs: ${fmt(p)} + ${br(q)} = ${fmt(s)}, so the answer is ${pw(a, s)}.` });
+        if (ok(2 * s) && s !== 0) traps.push({ v: powVal(a, 2 * s), msg: `Only the powers change: the number stays ${a}. ${pw(a, p)} × ${pw(a, q)} = ${pw(a, s)}.` });
+      } else {
+        q2 = `Find the value of n when ${pw(a, p)} × ${a}^n = ${pw(a, s)}.`; v = fmt(q);
+        steps = [{ t: `Same number, so the powers add: ${fmt(p)} + n = ${fmt(s)}` }, { t: `n = ${fmt(s)} ${MI} ${br(p)} = `, v }];
+        traps.push({ v: fmt(s + p), msg: `Take ${fmt(p)} away from ${fmt(s)}: n = ${fmt(s)} ${MI} ${br(p)}.` }, { v: fmt(-q), msg: `Check the signs: n = ${fmt(s)} ${MI} ${br(p)}.` });
+      }
+    } else if (kind === 'div' || kind === 'findd') {
+      do { p = nz(-4, 8); q = nz(-4, 8); s = p - q; } while ((!inLim(s) || p === q) && g++ < 300);
+      if (kind === 'div') {
+        q2 = `${ask} ${pw(a, p)} ÷ ${pw(a, q)}.`; v = powVal(a, s);
+        steps = [{ t: `Same number, so subtract the powers: ${fmt(p)} ${MI} ${br(q)} = `, v: fmt(s) }, { t: `${pw(a, s)} = `, v }];
+        if (ok(p + q)) traps.push({ v: powVal(a, p + q), msg: `When you divide powers of the same number, subtract the powers: ${fmt(p)} ${MI} ${br(q)} = ${fmt(s)}.` });
+        traps.push({ v: powVal(a, -s), msg: `Subtract the second power from the first: ${fmt(p)} ${MI} ${br(q)} = ${fmt(s)}.` });
+        if (p % q === 0 && ok(p / q)) traps.push({ v: powVal(a, p / q), msg: 'When you divide, subtract the powers. Do not divide them.' });
+      } else {
+        q2 = `Find the value of n when ${pw(a, p)} ÷ ${a}^n = ${pw(a, s)}.`; v = fmt(q);
+        steps = [{ t: `Same number, so the powers subtract: ${fmt(p)} ${MI} n = ${fmt(s)}` }, { t: `n = ${fmt(p)} ${MI} ${br(s)} = `, v }];
+        traps.push({ v: fmt(-q), msg: `Check the order: ${fmt(p)} ${MI} n = ${fmt(s)}, so n = ${fmt(p)} ${MI} ${br(s)}.` }, { v: fmt(p + s), msg: `${fmt(p)} ${MI} n = ${fmt(s)}, so n = ${fmt(p)} ${MI} ${br(s)}.` });
+      }
+    } else {
+      do { p = nz(-3, 4); q = nz(-3, 4); s = p * q; } while ((!inLim(s) || p === 1 || q === 1 || p === -1 && q === -1) && g++ < 300);
+      if (kind === 'pow') {
+        q2 = `${ask} (${pw(a, p)})${sup(q)}.`; v = powVal(a, s);
+        steps = [{ t: `A power of a power: multiply the powers: ${fmt(p)} × ${br(q)} = `, v: fmt(s) }, { t: `${pw(a, s)} = `, v }];
+        if (ok(p + q)) traps.push({ v: powVal(a, p + q), msg: `For a power of a power, multiply the powers: ${fmt(p)} × ${br(q)} = ${fmt(s)}.` });
+        if (s !== 0) traps.push({ v: powVal(a, -s), msg: `Check the signs: ${fmt(p)} × ${br(q)} = ${fmt(s)}.` });
+      } else {
+        q2 = `Find the value of n when (${pw(a, p)})^n = ${pw(a, s)}.`; v = fmt(q);
+        steps = [{ t: `A power of a power, so the powers multiply: ${fmt(p)} × n = ${fmt(s)}` }, { t: `n = ${fmt(s)} ÷ ${br(p)} = `, v }];
+        traps.push({ v: fmt(s - p), msg: `For a power of a power the powers multiply, they do not add: ${fmt(p)} × n = ${fmt(s)}.` });
+      }
+    }
+    return { p: { kind, a, p, q, s }, q: q2, ans: { type: 'num', v }, steps, traps: dropSame(v, traps) };
+  } });
+
+  const mon = (c, ps) => { // one algebra term: the number, then each letter (in order) with its power: 12x⁷y², x, 5
+    const lets = ps.filter(([, e]) => e !== 0).sort((A, B) => (A[0] < B[0] ? -1 : 1)).map(([l, e]) => l + (e === 1 ? '' : sup(e))).join('');
+    if (!lets) return fmt(c);
+    return (c === 1 ? '' : c === -1 ? MI : fmt(c)) + lets;
+  };
+  def('idx-simp', { title: 'Simplifying with the rules of indices', calc: false, make(r) {
+    const kind = r.pick(['pure', 'pure', 'mul', 'mul', 'two', 'div', 'div', 'pow', 'pow']), v = r.pick(['x', 'a', 'y', 'p', 'm', 't']);
+    const fin = (res) => stp('So the answer is ', res, 'expr', { form: 'mono' });
+    let q, res, steps, traps = [], g = 0;
+    if (kind === 'pure') {
+      const op = r.pick(['×', '÷', '^']);
+      let p, n, s;
+      if (op === '×') { p = r.int(2, 9); n = r.int(2, 8); s = p + n; } else if (op === '÷') { p = r.int(5, 12); n = r.int(2, p - 1); s = p - n; } else { p = r.int(2, 5); n = r.int(2, 4); s = p * n; }
+      res = pw(v, s);
+      if (op === '×') { q = `${pw(v, p)} × ${pw(v, n)}`; steps = [stp(`Multiplying: add the powers. ${p} + ${n} = `, fmt(s)), fin(res)]; if (p * n !== s) traps.push({ v: pw(v, p * n), msg: `When you multiply, add the powers: ${p} + ${n} = ${s}.` }); }
+      else if (op === '÷') { q = `${pw(v, p)} ÷ ${pw(v, n)}`; steps = [stp(`Dividing: subtract the powers. ${p} ${MI} ${n} = `, fmt(s)), fin(res)]; traps.push({ v: pw(v, p + n), msg: `When you divide, subtract the powers: ${p} ${MI} ${n} = ${s}.` }); if (p % n === 0 && p / n !== s) traps.push({ v: mon(1, [[v, p / n]]), msg: 'When you divide, subtract the powers. Do not divide them.' }); }
+      else { q = `(${pw(v, p)})${sup(n)}`; steps = [stp(`A power of a power: multiply the powers. ${p} × ${n} = `, fmt(s)), fin(res)]; if (p + n !== s) traps.push({ v: pw(v, p + n), msg: `For a power of a power, multiply the powers: ${p} × ${n} = ${s}.` }); }
+    } else if (kind === 'mul') {
+      let c1, c2, p, n, s;
+      do { c1 = r.int(2, 9); c2 = r.int(2, 9); p = r.intEx(-4, 9, [0, 1]); n = r.intEx(-4, 9, [0]); s = p + n; } while ((s < 1 || s > 12 || (p < 0 && n < 0)) && g++ < 300);
+      res = mon(c1 * c2, [[v, s]]); q = `${mon(c1, [[v, p]])} × ${mon(c2, [[v, n]])}`;
+      steps = [stp(`Multiply the numbers: ${c1} × ${c2} = `, fmt(c1 * c2)), stp(`Add the powers of ${v}: ${fmt(p)} + ${br(n)} = `, fmt(s)), fin(res)];
+      if (c1 + c2 !== c1 * c2) traps.push({ v: mon(c1 + c2, [[v, s]]), msg: `Multiply the numbers in front: ${c1} × ${c2} = ${c1 * c2}, not ${c1} + ${c2}.` });
+      if (p * n >= 1 && p * n !== s) traps.push({ v: mon(c1 * c2, [[v, p * n]]), msg: `When you multiply, add the powers of ${v}: ${fmt(p)} + ${br(n)} = ${s}.` });
+    } else if (kind === 'two') {
+      let c1, c2, p, p2, n, n2;
+      do { c1 = r.int(2, 9); c2 = r.int(2, 9); p = r.int(2, 8); p2 = r.intEx(-5, 5, [0]); n = r.int(1, 5); n2 = r.intEx(-2, 4, [0]); } while ((p + p2 < 1 || n + n2 < 1 || (p2 > 0 && n2 > 0)) && g++ < 300);
+      res = mon(c1 * c2, [['x', p + p2], ['y', n + n2]]); q = `${mon(c1, [['x', p], ['y', n]])} × ${mon(c2, [['x', p2], ['y', n2]])}`;
+      steps = [stp(`Multiply the numbers: ${c1} × ${c2} = `, fmt(c1 * c2)), stp(`Add the powers of x: ${fmt(p)} + ${br(p2)} = `, fmt(p + p2)), stp(`Add the powers of y: ${fmt(n)} + ${br(n2)} = `, fmt(n + n2)), fin(res)];
+      if (c1 + c2 !== c1 * c2) traps.push({ v: mon(c1 + c2, [['x', p + p2], ['y', n + n2]]), msg: `Multiply the numbers in front: ${c1} × ${c2} = ${c1 * c2}, not ${c1} + ${c2}.` });
+    } else if (kind === 'div') {
+      let c2, k, p, n, s;
+      do { c2 = r.int(2, 6); k = r.int(2, 6); p = r.int(3, 10); n = r.intEx(-3, p - 1, [0]); s = p - n; } while ((s < 1 || s > 12) && g++ < 300);
+      res = mon(k, [[v, s]]); q = `${mon(c2 * k, [[v, p]])} ÷ ${mon(c2, [[v, n]])}`;
+      steps = [stp(`Divide the numbers: ${c2 * k} ÷ ${c2} = `, fmt(k)), stp(`Subtract the powers of ${v}: ${fmt(p)} ${MI} ${br(n)} = `, fmt(s)), fin(res)];
+      if (p + n >= 1) traps.push({ v: mon(k, [[v, p + n]]), msg: n < 0 ? `Taking away a negative power adds: ${fmt(p)} ${MI} ${br(n)} = ${s}.` : `When you divide, subtract the powers: ${fmt(p)} ${MI} ${br(n)} = ${s}.` });
+      if (n > 1 && p % n === 0 && p / n !== s) traps.push({ v: mon(k, [[v, p / n]]), msg: 'When you divide, subtract the powers. Do not divide them.' });
+      if (c2 * k - c2 !== k) traps.push({ v: mon(c2 * k - c2, [[v, s]]), msg: `Divide the numbers in front: ${c2 * k} ÷ ${c2} = ${k}.` });
+    } else {
+      let c, n, p, w = 0;
+      do { c = r.int(1, 5); n = r.int(2, 4); p = r.int(1, 6); w = r.chance(0.35) ? r.int(1, 3) : 0; } while ((c ** n > 256 || p * n > 12 || w * n > 12 || (p === 1 && c === 1 && w === 0) || (c === 1 && w === 0 && r.chance(0.6))) && g++ < 300);
+      const u = v === 'y' ? 'x' : 'y', ps = [[v, p * n], [u, w * n]];
+      res = mon(c ** n, ps); q = `(${mon(c, [[v, p], [u, w]])})${sup(n)}`;
+      steps = [];
+      if (c > 1) steps.push(stp(`Everything inside the bracket is raised to the power ${n}. ${pw(c, n)} = `, fmt(c ** n)));
+      [[v, p], [u, w]].filter(([, e]) => e).sort((A, B) => (A[0] < B[0] ? -1 : 1)).forEach(([l, e], i) =>
+        steps.push(stp(i ? `And the powers of ${l}: ${e} × ${n} = ` : `A power of a power: multiply the powers of ${l}. ${e} × ${n} = `, fmt(e * n))));
+      steps.push(fin(res));
+      if (c > 1) traps.push({ v: mon(c, ps), msg: `The number in the bracket is raised to the power too: ${pw(c, n)} = ${c ** n}.` });
+      if (c > 1 && c * n !== c ** n) traps.push({ v: mon(c * n, ps), msg: `${pw(c, n)} means ${Array(n).fill(c).join(' × ')}, not ${c} × ${n}.` });
+      if (p + n !== p * n) traps.push({ v: mon(c ** n, [[v, p + n], [u, w ? w + n : 0]]), msg: `For a power of a power, multiply the powers: ${p} × ${n} = ${p * n}.` });
+    }
+    return { p: { kind, v }, q: `Simplify ${q}.`, ans: { type: 'expr', v: res, form: 'mono' }, steps, traps: uniq(res, traps) };
+  } });
+
+  const ROOTS = [[2, 2], [3, 2], [4, 2], [5, 2], [6, 2], [7, 2], [8, 2], [9, 2], [10, 2], [12, 2], [2, 3], [3, 3], [4, 3], [5, 3], [10, 3], [2, 4], [3, 4], [2, 5], [2, 6]]; // [b, n]: b is the nth root of b to the power n
+  const rootName = (n) => (n === 2 ? 'square root' : n === 3 ? 'cube root' : `${['fourth', 'fifth', 'sixth'][n - 4] || `${n}th`} root`);
+  const rootSign = (a, n) => (n === 2 ? `√${a}` : `∛${a}`); // square and cube roots only
+  def('idx-frac', { title: 'Fractional indices', calc: false, ext: true, make(r) {
+    const kind = r.pick(['root', 'root', 'pow', 'pow', 'pow', 'neg', 'neg', 'frac']), ask = r.pick(['Work out', 'Find the value of']);
+    let b, n, m, g = 0;
+    if (kind === 'root') {
+      [b, n] = r.pick(ROOTS); const a = b ** n;
+      const traps = a % n === 0 && a / n !== b ? [{ v: fmt(a / n), msg: `A power of {1/${n}} does not mean divide by ${n}: it means the ${rootName(n)}.` }] : [];
+      return { p: { kind, b, n }, q: `${ask} ${a}^{1/${n}}.`, ans: { type: 'num', v: fmt(b) },
+        steps: [{ t: `A power of {1/${n}} means the ${rootName(n)}${n > 3 ? `: the number that gives ${a} when it is raised to the power ${n}` : ''}.` },
+          { t: `So ${a}^{1/${n}} = ${n > 3 ? '' : `${rootSign(a, n)} = `}`, v: fmt(b) }], traps };
+    }
+    if (kind === 'frac') {
+      let b1, b2, neg;
+      do { n = r.pick([2, 2, 3]); b1 = r.int(2, n === 2 ? 5 : 4); b2 = r.int(2, n === 2 ? 5 : 4); m = n === 2 ? r.pick([1, 1, 3]) : r.pick([1, 2, 2]); neg = r.chance(0.4); } while ((b1 === b2 || gcd(b1, b2) !== 1 || (m === 3 && (b1 > 3 || b2 > 3))) && g++ < 300);
+      const A = b1 ** n, B = b2 ** n, x = b1 ** m, y = b2 ** m, pf = `${neg ? MI : ''}${m}/${n}`;
+      const res = neg ? fv(F(y, x)) : fv(F(x, y)), steps = [];
+      if (neg) steps.push({ t: `The minus sign turns the fraction upside down: ({${A}/${B}})^{${pf}} = ({${B}/${A}})^{${m}/${n}}` });
+      const [T, U, tv, uv] = neg ? [B, A, y, x] : [A, B, x, y];
+      const part = (w, Z) => `${w}, ${Z}^{${m}/${n}} = ${m === 1 ? rootSign(Z, n) : `(${rootSign(Z, n)})${sup(m)}`} = `;
+      steps.push({ t: part('Work on the top and the bottom separately. For the top', T), v: fmt(tv) }, { t: part('For the bottom', U), v: fmt(uv) }, { t: 'So the answer is ', v: res });
+      const traps = neg ? [{ v: fv(F(-tv, uv)), msg: 'A negative power never makes the answer negative.' }] : [];
+      if (neg) traps.push({ v: fv(F(x, y)), msg: 'The minus sign in the power turns the fraction upside down first.' });
+      if (m > 1) traps.push({ v: neg ? fv(F(b2, b1)) : fv(F(b1, b2)), msg: `That is only the ${rootName(n)}. The top of the power, ${m}, still applies.` });
+      return { p: { kind, b1, b2, n, m, neg }, q: `${ask} ({${A}/${B}})^{${pf}}.`, ans: { type: 'num', v: res }, steps, traps: dropSame(res, traps) };
+    }
+    do { [b, n] = r.pick(ROOTS); m = kind === 'neg' ? r.pick([1, 1, 2, 3]) : r.pick([2, 3, 4, 5]); } while ((gcd(m, n) !== 1 || b ** m > 1000 || (kind === 'pow' && m === 1)) && g++ < 300);
+    const a = b ** n, v = b ** m, neg = kind === 'neg', pf = `${neg ? MI : ''}${m}/${n}`;
+    const steps = [{ t: `The bottom of the power, ${n}, means the ${rootName(n)}: ${n > 3 ? `which number to the power ${n} is ${a}? ` : `${rootSign(a, n)} = `}`, v: fmt(b) }];
+    if (m > 1) steps.push({ t: `The top, ${m}, is a power: ${pw(b, m)} = `, v: fmt(v) });
+    if (neg) steps.push({ t: `The minus sign means 1 divided by it: ${a}^{${pf}} = `, v: `1/${v}` });
+    const res = neg ? `1/${v}` : fmt(v), traps = [];
+    if (m > 1) traps.push({ v: neg ? `1/${b}` : fmt(b), msg: `That is only the ${rootName(n)}. The top of the power, ${m}, still applies: ${pw(b, m)}.` });
+    if ((a * m) % n === 0) traps.push({ v: fmt((neg ? -1 : 1) * a * m / n), msg: 'A fractional power is not a multiplication: the bottom of the power is a root and the top is a power.' });
+    if (neg) traps.push({ v: fmt(v), msg: 'The minus sign in the power means 1 divided by the answer.' }, { v: fmt(-v), msg: 'A negative power never makes the answer negative. It means 1 divided by the answer.' });
+    return { p: { kind, b, n, m }, q: `${ask} ${a}^{${pf}}.`, ans: { type: 'num', v: res }, steps, traps: dropSame(res, traps) };
+  } });
+
+  const EQ_TOP = { 2: 6, 3: 4, 5: 3, 10: 3 };
+  def('idx-eqn', { title: 'Equations with powers', calc: false, ext: true, make(r) {
+    const kind = r.pick(['simple', 'simple', 'simple', 'lin1', 'lin2', 'lin2']), c = r.pick([2, 2, 2, 3, 3, 5, 10]), top = EQ_TOP[c];
+    const asPow = (j) => (j > 0 ? fmt(c ** j) : j === 0 ? '1' : `{1/${c ** -j}}`); // c to the power j, written as a number
+    let g = 0, q, x, steps, traps = [];
+    if (kind === 'simple') {
+      let i, j;
+      do { i = r.int(2, top); j = r.intEx(-top, top, [0]); } while ((j === i || j % i === 0 && r.chance(0.6)) && g++ < 300);
+      x = fv(F(j, i)); q = `Solve ${c ** i}^x = ${asPow(j)}.`;
+      steps = [{ t: `Write both sides as powers of ${c}: ${c ** i} = ${pw(c, i)} and ${asPow(j)} = ${pw(c, j)}` },
+        { t: `So ${c}^{${i}x} = ${pw(c, j)}, and the powers must be equal: ${i}x = ${fmt(j)}` }, { t: 'x = ', v: x }];
+      traps.push({ v: fv(F(i, j)), msg: `${i}x = ${fmt(j)}, so divide ${fmt(j)} by ${i}, not ${i} by ${fmt(j)}.` }, { v: fmt(j), msg: `${i}x = ${fmt(j)}: divide by ${i} to find x.` });
+      if (j > 0 && (c ** j) % (c ** i) === 0) traps.push({ v: fmt(c ** j / c ** i), msg: `Dividing the numbers does not solve it. Write both sides as powers of ${c}.` });
+      if (j > 0 && j < i) traps.push({ v: fmt(c ** (i - j)), msg: `Dividing the numbers does not solve it. Write both sides as powers of ${c}.` }); // 32^x = 2 answered 16
+    } else if (kind === 'lin1') {
+      let p, k, m;
+      do { p = r.pick([1, 2, 2, 3]); k = r.intEx(-4, 4, [0]); m = r.int(-2, top); } while ((((m - k) % p !== 0 && !(p === 2 && r.chance(0.3))) || m - k === 0) && g++ < 300);
+      const ex = expr([[p, 'x'], [k, '']]); x = fv(F(m - k, p));
+      q = `Solve ${c}^{${ex}} = ${asPow(m)}.`;
+      steps = [{ t: `Write ${asPow(m)} as a power of ${c}: ${asPow(m)} = ${pw(c, m)}` }, { t: `Same number, so the powers are equal: ${ex} = ${fmt(m)}` }];
+      if (p === 1) steps.push({ t: `x = ${fmt(m)} ${k > 0 ? MI : '+'} ${Math.abs(k)} = `, v: x });
+      else steps.push({ t: `${p}x = ${fmt(m)} ${k > 0 ? MI : '+'} ${Math.abs(k)} = ${fmt(m - k)}` }, { t: 'x = ', v: x });
+      traps.push({ v: fv(F(m + k, p)), msg: `To move the ${k > 0 ? `+ ${k}` : `${MI} ${-k}`}, do the opposite to both sides: ${k > 0 ? `subtract ${k}` : `add ${-k}`}.` });
+      if (p > 1) traps.push({ v: fmt(m - k), msg: `${p}x = ${fmt(m - k)}: divide by ${p} to find x.` });
+    } else {
+      let i, j, k;
+      do { i = r.int(1, top - 1); j = r.int(i + 1, top); k = r.int(1, 4); } while ((F(i * k, j - i)[1] > 2 || i * k / (j - i) > 12) && g++ < 300);
+      const a = c ** i, b = c ** j, swap = r.chance(0.5);
+      const L = `${a}^{x + ${k}}`, Rr = `${b}^x`;
+      x = fv(F(i * k, j - i)); q = `Solve ${swap ? `${Rr} = ${L}` : `${L} = ${Rr}`}.`;
+      const lhs = i === 1 ? `x + ${k}` : `${i}(x + ${k})`, jx = `${j}x`, eq = (A, B) => (swap ? `${B} = ${A}` : `${A} = ${B}`);
+      steps = [{ t: i === 1 ? `Write ${b} as a power of ${a}: ${b} = ${pw(a, j)}` : `Write both numbers as powers of ${c}: ${a} = ${pw(c, i)} and ${b} = ${pw(c, j)}` },
+        { t: `Same number, so the powers are equal: ${eq(lhs, jx)}` }];
+      if (i > 1) steps.push({ t: `Multiply out the bracket: ${eq(`${i}x + ${i * k}`, jx)}` });
+      steps.push({ t: `Take ${i === 1 ? 'x' : `${i}x`} from both sides: ${eq(String(i * k), j - i === 1 ? 'x' : `${j - i}x`)}` });
+      if (j - i > 1) steps.push({ t: 'x = ', v: x }); else steps[steps.length - 1] = { t: `Take ${i === 1 ? 'x' : `${i}x`} from both sides: x = `, v: x };
+      if (i > 1) traps.push({ v: fv(F(k, j - i)), msg: `Multiply out the bracket first: ${i}(x + ${k}) = ${i}x + ${i * k}.` });
+      traps.push({ v: fv(F(i * k, j + i)), msg: `Take ${i === 1 ? 'x' : `${i}x`} away from both sides, so the x terms subtract: ${j}x ${MI} ${i === 1 ? 'x' : `${i}x`}.` });
+    }
+    return { p: { kind, c }, q, ans: { type: 'num', v: x }, steps, traps: dropSame(x, traps) };
+  } });
+
+  /* =========================================================================================
+     N16, N17 Standard form (C1.8, E1.8)
+     ========================================================================================= */
+  const sfTxt = (m, e) => `${m} × 10${sup(e)}`;
+  function sfOf(D, k) { // the number D × 10 to the power k (D a whole number above 0) in standard form: { m, e }, m as text
+    let ds = String(D);
+    while (ds.length > 1 && ds.endsWith('0')) { ds = ds.slice(0, -1); k++; }
+    return { m: ds.length === 1 ? ds : `${ds[0]}.${ds.slice(1)}`, e: k + ds.length - 1 };
+  }
+  const sfV = (D, k) => { const s = sfOf(D, k); return sfTxt(s.m, s.e); };
+  const SF_FACTS = [ // [a true fact, rounded; #N stands for the number], with the number as D × 10 to the power k
+    ['The Sun is about #N km from the Earth.', 15, 7], ['The Moon is about #N km from the Earth.', 384, 3],
+    ['Light travels about #N km in one second.', 3, 5], ['About #N people live in New Zealand.', 53, 5],
+    ['The distance round the Earth at the equator is about #N km.', 4, 4], ['Aoraki Mount Cook is #N m high.', 3724, 0],
+    ['A human hair is about #N m wide.', 8, -5], ['A red blood cell is about #N m across.', 8, -6],
+    ['A sheet of paper is about #N m thick.', 1, -4], ['A grain of salt has a mass of about #N g.', 6, -5]];
+  const nzDigits = (r, len) => { let D; do { D = r.int(10 ** (len - 1), 10 ** len - 1); } while (D % 10 === 0); return D; }; // len digits, not ending in 0
+
+  def('sf-write', { title: 'Writing numbers in standard form', calc: false, make(r) {
+    const kind = r.pick(['big', 'big', 'small', 'small', 'fact', 'fix', 'fix']);
+    if (kind === 'fix') { // a number written as a × 10 to a power, but with a not from 1 to 10
+      const D = nzDigits(r, r.pick([1, 2, 2, 3])), len = String(D).length, up = r.chance(0.5);
+      const jj = up ? (len === 1 ? -1 : r.int(0, len - 2)) : len + r.int(0, 1); // the number in front is D × 10^−jj: 10 or more when up, below 1 when not
+      const m0 = decStr(D, -jj), st = sfOf(D, -jj), s = st.e, e0 = r.intEx(-6, 8, [0, 1, -s]), e = s + e0;
+      const ans = sfTxt(st.m, e), traps = [{ v: sfTxt(st.m, e0 - s), msg: `${m0} = ${sfTxt(st.m, s)}, so the power ${s > 0 ? 'goes up' : 'goes down'} by ${Math.abs(s)}: ${fmt(e0)} + ${br(s)} = ${fmt(e)}.` },
+        { v: sfTxt(st.m, e0), msg: `Changing ${m0} to ${st.m} changes its size, so the power of 10 must change too.` }];
+      return { p: { kind, D, jj, e0 }, q: `Write ${sfTxt(m0, e0)} in standard form.`, ans: { type: 'sf', v: ans },
+        steps: [{ t: `${m0} is ${s > 0 ? '10 or more' : 'less than 1'}, so it is not standard form yet: ${m0} = ${sfTxt(st.m, s)}` },
+          { t: `So the number is ${st.m} × 10${sup(s)} × 10${sup(e0)}. Add the powers: ${fmt(s)} + ${br(e0)} = `, v: fmt(e) }, stp('So the answer is ', ans, 'sf')],
+        traps: uniq(ans, traps) };
+    }
+    let D, k, ctx = null;
+    if (kind === 'fact') [ctx, D, k] = r.pick(SF_FACTS);
+    else { D = nzDigits(r, r.pick([1, 2, 2, 3])); const len = String(D).length; k = kind === 'big' ? r.int(Math.max(1, 4 - len), 9 - len) : -r.int(len, len + 5); }
+    const N = decStr(D, k), { m, e } = sfOf(D, k), ans = sfTxt(m, e), traps = [];
+    const q = ctx ? `${ctx.replace('#N', N)} Write this number in standard form.` : `Write ${N} in standard form.`;
+    const steps = [{ t: `The number in front must be at least 1 and less than 10, so it is ${m}.` },
+      { t: e > 0 ? `From ${m} to ${N}, the decimal point moves to the right. Count the places: the power of 10 is ` : `From ${m} to ${N}, the decimal point moves to the left, so the power is negative. Count the places: the power of 10 is `, v: fmt(e) },
+      stp(`So ${N} = `, ans, 'sf')];
+    if (e > 0) {
+      const z = (N.match(/0+$/) || [''])[0].length;
+      if (z && z !== e) traps.push({ v: sfTxt(m, z), msg: `Counting the zeros is not enough: the point moves past the other digits too. From ${m} to ${N} it moves ${e} places.` });
+      traps.push({ v: sfTxt(m, e + 1), msg: `Count the places the point moves, not the digits: ${N} has ${e + 1} digits before the point, and the point moves ${e} places.` },
+        { v: sfTxt(m, -e), msg: 'A number of 10 or more has a positive power of 10. Negative powers are for numbers less than 1.' });
+    } else {
+      if (e < -1) traps.push({ v: sfTxt(m, e + 1), msg: `Count every place the point moves, up to and including the first digit that is not 0: from ${N} to ${m} it moves ${-e} places.` });
+      traps.push({ v: sfTxt(m, -e), msg: 'A number less than 1 has a negative power of 10.' });
+    }
+    return { p: { kind, D, k }, q, ans: { type: 'sf', v: ans }, steps, traps: uniq(ans, traps) };
+  } });
+
+  def('sf-read', { title: 'Reading and comparing standard form', calc: false, make(r) {
+    const kind = r.pick(['big', 'big', 'small', 'small', 'order', 'order']);
+    if (kind === 'order') {
+      const big = r.chance(0.55), E = big ? r.int(2, 7) : r.int(-7, -2), s = big ? 1 : -1;
+      // the answer has the most extreme power; a decoy has a bigger (or smaller) number in front but the next power
+      let mA, mB, mC, mD, g = 0;
+      do { mA = r.int(11, 89); mB = r.int(11, 99); mC = r.int(11, 99); mD = r.int(11, 99); }
+      while (((big ? mB <= mA + 5 : mB >= mA - 5) || [mA, mB, mC, mD].some((x) => x % 10 === 0) || mC === mB || (big ? mC >= mB : mC <= mB)) && g++ < 300);
+      const opt = (x, e) => sfTxt(decStr(x, -1), e);
+      const right = opt(mA, E), decoy = opt(mB, E - s), opts = r.shuffle([right, decoy, opt(mC, E - s), opt(mD, E - 2 * s)]);
+      return { p: { kind, big, E }, q: `Which of these numbers is the ${big ? 'largest' : 'smallest'}?`, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) },
+        steps: [{ t: `Compare the powers of 10 first. The ${big ? 'biggest' : 'smallest'} power is ${pw(10, E)}, and only one number has it.` }, { t: `So the ${big ? 'largest' : 'smallest'} number is `, v: right, type: 'text' }],
+        traps: [{ v: opts.indexOf(decoy), msg: big ? `Compare the powers of 10 first: ${pw(10, E)} is bigger than ${pw(10, E - 1)}, whatever the number in front.` : `Compare the powers of 10 first: ${pw(10, E)} is smaller than ${pw(10, E + 1)}, because ${fmt(E)} is less than ${fmt(E + 1)}.` }] };
+    }
+    const D = nzDigits(r, r.pick([1, 2, 2, 3])), len = String(D).length, e = kind === 'big' ? r.int(2, 8) : -r.int(1, 6), { m } = sfOf(D, 1 - len);
+    const k = e - (len - 1), N = decStr(D, k), sf = sfTxt(m, e), traps = [];
+    const places = (n) => `${n} place${n === 1 ? '' : 's'}`, moved = (dk) => Math.abs(e) + (e > 0 ? dk : -dk); // how far the point moved in a slip of dk places
+    for (const dk of [1, -1]) if (moved(dk) >= 1) traps.push({ v: decStr(D, k + dk), msg: `That moves the point ${places(moved(dk))}. ${pw(10, e)} moves it exactly ${places(Math.abs(e))}.` });
+    traps.push({ v: decStr(D, -e - (len - 1)), msg: e > 0 ? 'A positive power of 10 makes the number bigger: the point moves to the right.' : 'A negative power of 10 makes the number smaller: the point moves to the left.' });
+    if (e > 0 && len > 1) traps.push({ v: decStr(D, e), msg: `Moving the point ${e} places is not the same as writing ${e} zeros: ${m} already has ${len - 1} digit${len === 2 ? '' : 's'} after the point.` });
+    return { p: { kind, D, e }, q: `Write ${sf} as an ordinary number.`, ans: { type: 'num', v: N },
+      steps: [{ t: `${pw(10, e)} means the decimal point moves ${Math.abs(e)} place${Math.abs(e) === 1 ? '' : 's'} to the ${e > 0 ? 'right' : 'left'}.` }, { t: `So ${sf} = `, v: N }],
+      traps: dropSame(N, traps) };
+  } });
+
+  def('sf-calc', { title: 'Calculating in standard form without a calculator', calc: false, ext: true, make(r) {
+    const kind = r.pick(['mul', 'mul', 'div', 'div', 'add', 'sub']);
+    let q, ans, steps, traps = [], g = 0;
+    if (kind === 'mul') {
+      const A10 = r.pick([12, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 35, 45]), b = r.int(2, 9), a = decStr(A10, -1), P10 = A10 * b;
+      let p, qq;
+      do { p = r.intEx(-8, 9, [0]); qq = r.intEx(-8, 9, [0]); } while ((p + qq < -9 || p + qq > 12 || p + qq === 0 || sfOf(P10, p + qq - 1).e === 0) && g++ < 100);
+      const s = p + qq, P = decStr(P10, -1);
+      ans = sfV(P10, s - 1); q = `Work out (${sfTxt(a, p)}) × (${sfTxt(b, qq)}). Give your answer in standard form.`;
+      steps = [{ t: `Multiply the numbers: ${a} × ${b} = `, v: P }, { t: `Add the powers of 10: ${fmt(p)} + ${br(qq)} = `, v: fmt(s) }];
+      if (P10 >= 100) {
+        steps.push({ t: `${P} × 10${sup(s)} is not standard form yet, because ${P} is 10 or more. ${P} = ${decStr(P10, -2)} × 10, so the power goes up by 1.` });
+        traps.push({ v: sfTxt(decStr(P10, -2), s), msg: `When ${P} becomes ${decStr(P10, -2)}, the power of 10 goes up by 1.` });
+      }
+      if (p * qq !== s && Math.abs(p * qq) <= 20) traps.push({ v: sfV(P10, p * qq - 1), msg: `When you multiply, add the powers of 10: ${fmt(p)} + ${br(qq)} = ${fmt(s)}.` });
+      steps.push(stp('So the answer is ', ans, 'sf'));
+    } else if (kind === 'div') {
+      let a, b;
+      do { a = r.int(1, 9); b = r.int(2, 9); } while ((a === b || !endsOk(F(a, b), 3)) && g++ < 100);
+      const Qf = F(a, b); let dq = 0; while (10 ** dq % Qf[1] !== 0) dq++;
+      const Qn = Qf[0] * 10 ** dq / Qf[1], Qt = decStr(Qn, -dq);
+      let p, qq;
+      do { p = r.intEx(-6, 9, [0]); qq = r.intEx(-6, 8, [0]); } while ((p - qq < -8 || p - qq > 12 || p === qq || sfOf(Qn, p - qq - dq).e === 0) && g++ < 200);
+      const s = p - qq;
+      ans = sfV(Qn, s - dq); q = `Work out (${sfTxt(a, p)}) ÷ (${sfTxt(b, qq)}). Give your answer in standard form.`;
+      steps = [{ t: `Divide the numbers: ${a} ÷ ${b} = `, v: Qt }, { t: `Subtract the powers of 10: ${fmt(p)} ${MI} ${br(qq)} = `, v: fmt(s) }];
+      if (Qn < 10 ** dq) { // the quotient is below 1
+        const st = sfOf(Qn, -dq);
+        steps.push({ t: `${Qt} × 10${sup(s)} is not standard form yet, because ${Qt} is less than 1. ${Qt} = ${sfTxt(st.m, -1)}, so the power goes down by 1.` });
+        traps.push({ v: sfTxt(st.m, s + 1), msg: `When ${Qt} becomes ${st.m}, the power of 10 goes down by 1, not up.` }, { v: sfTxt(st.m, s), msg: `When ${Qt} becomes ${st.m}, the power of 10 goes down by 1.` });
+      }
+      if (Math.abs(p + qq) <= 20) traps.push({ v: sfV(Qn, p + qq - dq), msg: `When you divide, subtract the powers of 10: ${fmt(p)} ${MI} ${br(qq)} = ${fmt(s)}.` });
+      steps.push(stp('So the answer is ', ans, 'sf'));
+    } else {
+      const add = kind === 'add';
+      let p, qq, a, b, Sint;
+      do { p = r.int(-5, 7); qq = p - r.pick([1, 1, 2]); a = r.int(add ? 1 : 2, 9); b = r.int(1, 9); Sint = a * 10 ** (p - qq) + (add ? b : -b); }
+      while ((p === 0 || qq === 0 || sfOf(Sint, qq).e === 0) && g++ < 100);
+      const N1 = decStr(a, p), N2 = decStr(b, qq), S = decStr(Sint, qq);
+      ans = sfV(Sint, qq); q = `Work out (${sfTxt(a, p)}) ${add ? '+' : MI} (${sfTxt(b, qq)}). Give your answer in standard form.`;
+      steps = [{ t: `The powers of 10 are different, so write both as ordinary numbers: ${sfTxt(a, p)} = ${N1} and ${sfTxt(b, qq)} = ${N2}` },
+        { t: `${N1} ${add ? '+' : MI} ${N2} = `, v: S }, stp(`In standard form, ${S} = `, ans, 'sf')];
+      const ab = add ? a + b : a - b;
+      if (ab >= 1) traps.push({ v: sfV(ab, p), msg: `The powers are different (${pw(10, p)} and ${pw(10, qq)}), so the numbers in front cannot just be ${add ? 'added' : 'subtracted'}. Write both as ordinary numbers first.` });
+      if (ab >= 1 && Math.abs(p + qq) <= 20) traps.push({ v: sfV(ab, p + qq), msg: `When you ${add ? 'add' : 'subtract'}, the powers of 10 are not added. Write both as ordinary numbers first.` });
+    }
+    return { p: { kind }, q, ans: { type: 'sf', v: ans }, steps, traps: uniq(ans, traps) };
+  } });
+
+  def('sf-calc-c', { title: 'Calculating in standard form with a calculator', calc: true, make(r) {
+    const kind = r.pick(['mul', 'mul', 'div', 'div', 'sand', 'cells']), two = () => decStr(nzDigits(r, 2), -1); // a number like 4.2
+    let q, ans, steps, traps = [], g = 0, unit;
+    if (kind === 'mul' || kind === 'sand') {
+      let a, b, p, qq, s, P100;
+      do {
+        a = two(); b = two(); P100 = Math.round(Number(a) * Number(b) * 100);
+        if (kind === 'sand') { p = r.int(-5, -3); qq = r.int(4, 7); } else { p = r.intEx(-8, 8, [0]); qq = r.intEx(-8, 8, [0]); }
+        s = sfOf(P100, p + qq - 2).e;
+      } while ((s < -6 || s > 9 || s === 0) && g++ < 300);
+      const val = decStr(P100, p + qq - 2);
+      ans = sfV(P100, p + qq - 2);
+      if (kind === 'sand') { unit = 'g'; q = `A grain of sand has a mass of ${sfTxt(a, p)} g. Use your calculator to work out the mass of ${sfTxt(b, qq)} grains of sand. Give your answer in standard form.`; }
+      else q = `Use your calculator to work out (${sfTxt(a, p)}) × (${sfTxt(b, qq)}). Give your answer in standard form.`;
+      steps = [{ t: `Type each number with the ×10^x key, or in brackets: (${sfTxt(a, p)}) × (${sfTxt(b, qq)}) = ${val}` }, stp(`In standard form, ${val} = `, ans, 'sf')];
+    } else { // a ÷ b with an exact answer: a = b × c
+      let b, c, A100, p, qq, s;
+      do { b = two(); c = two(); A100 = Math.round(Number(b) * Number(c) * 100); } while ((A100 >= 1000 || A100 < 100) && g++ < 300);
+      const a = decStr(A100, -2);
+      do {
+        if (kind === 'cells') { qq = r.int(-6, -5); p = r.int(-3, -1); } else { p = r.intEx(-8, 9, [0]); qq = r.intEx(-8, 8, [0]); }
+        s = sfOf(Math.round(Number(c) * 10), p - qq - 1).e;
+      } while ((s < -6 || s > 9 || s === 0 || p === qq) && g++ < 600);
+      const C10 = Math.round(Number(c) * 10), val = decStr(C10, p - qq - 1);
+      ans = sfV(C10, p - qq - 1);
+      if (kind === 'cells') q = `A cell is ${sfTxt(b, qq)} m long. Use your calculator to work out how many of these cells, end to end, make a line ${sfTxt(a, p)} m long. Give your answer in standard form.`;
+      else q = `Use your calculator to work out (${sfTxt(a, p)}) ÷ (${sfTxt(b, qq)}). Give your answer in standard form.`;
+      steps = [{ t: `Type each number with the ×10^x key, or in brackets: (${sfTxt(a, p)}) ÷ (${sfTxt(b, qq)}) = ${val}` }, stp(`In standard form, ${val} = `, ans, 'sf')];
+      if (qq !== 0) traps.push({ v: sfV(C10, p + qq - 1), msg: `Put brackets round each number, or use the ×10^x key. Without them, the calculator divides by ${b} and then multiplies by ${pw(10, qq)}.` });
+    }
+    return { p: { kind }, q, ans: Object.assign({ type: 'sf', v: ans }, unit ? { unit } : {}), steps, traps: uniq(ans, traps) };
+  } });
+
+  /* =========================================================================================
+     N18, N19 Rounding and estimating (C1.9, E1.9)
+     ========================================================================================= */
+  const fixedStr = (R, d) => { // the whole number R counted in units of 10 to the power −d, with exactly d decimal places: fixedStr(240, 2) is 2.40
+    let s = String(Math.abs(R));
+    if (d > 0) { while (s.length <= d) s = '0' + s; s = `${s.slice(0, s.length - d)}.${s.slice(s.length - d)}`; }
+    return (R < 0 ? MI : '') + s;
+  };
+  const halfUp = (X, k) => (k <= 0 ? X : Math.floor((X + 5 * 10 ** (k - 1)) / 10 ** k)); // X (whole, not negative) to the nearest 10^k, counted in 10^k
+  const cutAt = (X, L, k) => `${fixedStr(Math.floor(X / 10 ** k), Math.max(0, L - k))}|${String(X % 10 ** k).padStart(k, '0')}`; // 2.39|6: the digits kept, then the rest
+  function roundSF(X, L, n) { // the number X × 10^−L rounded to n significant figures: { text, R, k, nd }
+    const T = String(X).length;
+    let k = T - n, R = halfUp(X, k);
+    const nd = Math.floor(X / 10 ** (k - 1)) % 10;
+    if (String(R).length > n) { R /= 10; k += 1; }
+    return { text: k - L >= 0 ? String(R * 10 ** (k - L)) : fixedStr(R, L - k), R, k, nd };
+  }
+  const placeName = (k) => ['whole number', '10', '100', '1000'][k];
+  const dpW = (d) => `${d} decimal place${d === 1 ? '' : 's'}`, sfW = (n) => `${n} significant figure${n === 1 ? '' : 's'}`;
+
+  def('round-dp', { title: 'Rounding to decimal places, and to the nearest 10, 100 or 1000', calc: false, make(r) {
+    const kind = r.pick(['dp', 'dp', 'dp', 'carry', 'whole', 'near', 'near']), say = r.pick(['Round X to', 'Write X correct to']);
+    if (kind === 'near' || kind === 'whole') {
+      let X, L, k, g = 0;
+      if (kind === 'whole') { L = r.pick([1, 1, 2]); k = L; do { X = r.int(2, 99) * 10 ** L + r.int(1, 10 ** L - 1); } while (X % 10 === 0 && g++ < 50); }
+      else { k = r.pick([1, 2, 2, 3, 3]); L = 0; do { X = r.int(10 ** k + 1, 10 ** (k + 2) - 1); } while (X % 10 ** k === 0 && g++ < 50); }
+      const x = fixedStr(X, L), R = halfUp(X, k), res = String(R * 10 ** (k - L)), lo = Math.floor(X / 10 ** k), mid = lo * 10 ** k + 5 * 10 ** (k - 1), half = fixedStr(mid, L).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+      const unit = 10 ** (k - L), to = kind === 'whole' ? 'the nearest whole number' : `the nearest ${unit}`;
+      const traps = [];
+      if (kind === 'near') traps.push({ v: String(R), msg: `Keep the place value: ${x} is about ${res}, not ${R}. The zeros hold the places.` });
+      traps.push(R > lo ? { v: String(lo * unit), msg: `Halfway is ${half}, and ${x} is at or above it, so round up.` } : { v: String((lo + 1) * unit), msg: `Halfway is ${half}, and ${x} is below it, so round down.` });
+      if (kind === 'near' && k > 1) traps.push({ v: String(halfUp(X, k - 1) * 10 ** (k - 1)), msg: `That is to the nearest ${10 ** (k - 1)}. The question asks for the nearest ${unit}.` });
+      return { p: { kind, X, k, L }, q: `${say.replace('X', x)} ${to}.`, ans: { type: 'num', v: res, form: 'digits' },
+        steps: [{ t: `${x} is between ${lo * unit} and ${(lo + 1) * unit}, and halfway between them is ${half}.` }, { t: `${x} is ${R > lo ? 'at or above halfway, so it rounds up to ' : 'below halfway, so it rounds down to '}`, v: res, form: 'digits' }],
+        traps: dropSame(res, traps) };
+    }
+    let d, L, X, g = 0;
+    if (kind === 'carry') { // 2.396 to 2 dp is 2.40: rounding up carries into the digit before
+      d = r.pick([1, 2, 2]); L = d + 1;
+      const W = r.pick([r.int(0, 9), r.int(10, 99), 9, 0]), keep = r.int(0, 10 ** (d - 1) - 1) * 10 + 9;
+      X = (W * 10 ** d + keep) * 10 + r.int(5, 9);
+    } else {
+      d = r.pick([1, 1, 2, 2, 3]); L = d + r.pick([1, 1, 2]);
+      do { X = r.pick([r.int(0, 9), r.int(10, 99)]) * 10 ** L + r.int(1, 10 ** L - 1); } while ((X % 10 ** (L - d) === 0 || X % 10 === 0) && g++ < 50);
+    }
+    const k = L - d, R = halfUp(X, k), res = fixedStr(R, d), cut = Math.floor(X / 10 ** k), nd = Math.floor(X / 10 ** (k - 1)) % 10, x = fixedStr(X, L), traps = [];
+    if (R > cut) {
+      traps.push({ v: fixedStr(cut, d), msg: `The next digit is ${nd}, which is 5 or more, so round up.` });
+      if (cut % 10 === 9) traps.push({ v: `${fixedStr(cut, d).slice(0, -1)}10`, msg: `Rounding up the 9 makes it 10: write 0 and carry 1 into the digit before, so ${fixedStr(cut, d)} rounds up to ${res}.` });
+    } else traps.push({ v: fixedStr(cut + 1, d), msg: `The next digit is ${nd}, which is less than 5, so the digits you keep stay the same.` });
+    if (d > 1) traps.push({ v: fixedStr(halfUp(X, k + 1), d - 1), msg: `That has ${dpW(d - 1)}. Count ${d} digits after the decimal point.` });
+    return { p: { kind, X, L, d }, q: `${say.replace('X', x)} ${dpW(d)}.`, ans: { type: 'num', v: res, form: 'digits' },
+      steps: [{ t: `Keep ${dpW(d)}, and look at the next digit: ${cutAt(X, L, k)}. The next digit is ${nd}.` },
+        { t: R > cut ? (cut % 10 === 9 ? `${nd} is 5 or more, so round up. The 9 becomes 10: write 0 and carry 1 into the digit before: ` : `${nd} is 5 or more, so round up: `) : `${nd} is less than 5, so the digits you keep stay the same: `, v: res, form: 'digits' }],
+      traps: dropSame(res, traps).filter((t) => numVal(t.v) >= 0) };
+  } });
+
+  def('round-sf', { title: 'Rounding to significant figures', calc: false, make(r) {
+    const kind = r.pick(['big', 'big', 'small', 'small', 'mid', 'mid']), say = r.pick(['Round X to', 'Write X correct to']);
+    let X, L, n, g = 0, rs;
+    do {
+      n = r.pick([1, 2, 2, 3, 3]);
+      if (kind === 'big') { L = 0; X = r.int(1001, 999999); }
+      else if (kind === 'small') { const z = r.int(1, 3), T = n + r.int(1, 2); L = z + T; X = r.int(10 ** (T - 1), 10 ** T - 1); }
+      else { L = r.int(1, 3); X = r.int(10 ** L + 1, 100 * 10 ** L - 1); }
+      rs = roundSF(X, L, n);
+    } while ((String(X).length <= n || X % 10 ** (String(X).length - n) === 0 || (L > 0 && X % 10 === 0)) && g++ < 300);
+    const x = fixedStr(X, L), first = String(X)[0], res = rs.text, k = String(X).length - n, traps = [];
+    const at = (nn) => roundSF(X, L, nn).text;
+    if (kind === 'big') {
+      const bare = String(Math.round(Number(res) / 10 ** (rs.k - L)));
+      if (bare !== res) traps.push({ v: bare, msg: `Keep the place value: ${x} is about ${res}, not ${bare}. Fill the other places with zeros.` });
+    }
+    if (kind === 'small') {
+      const asDp = fixedStr(halfUp(X, L - n), n);
+      traps.push({ v: asDp, msg: `Zeros at the start are not significant. Start counting at the first digit that is not 0, the ${first}.` });
+    }
+    if (kind === 'mid' && L > n) traps.push({ v: fixedStr(halfUp(X, L - n), n), msg: `That is ${dpW(n)}. Significant figures count from the first digit that is not 0, including the digits before the point.` });
+    const cutV = Math.floor(X / 10 ** k), cutTxt = k - L >= 0 ? String(cutV * 10 ** (k - L)) : fixedStr(cutV, L - k);
+    if (rs.nd >= 5 && cutTxt !== res) traps.push({ v: cutTxt, msg: `The next digit is ${rs.nd}, which is 5 or more, so round up.` });
+    if (n > 1) traps.push({ v: at(n - 1), msg: `That has ${sfW(n - 1)}. Count ${n} from the first digit that is not 0.` });
+    let seen = 0, cutShow = ''; // the number as written, with | after the nth significant figure
+    for (const ch of x) { cutShow += ch; if (/\d/.test(ch) && (seen || ch !== '0') && ++seen === n) cutShow += '|'; }
+    return { p: { kind, X, L, n }, q: `${say.replace('X', x)} ${sfW(n)}.`, ans: { type: 'num', v: res, form: 'digits' },
+      steps: [{ t: `The first significant figure is the first digit that is not 0: the ${first}.` },
+        { t: `Keep ${sfW(n)} from there, and look at the next digit: ${cutShow}. The next digit is ${rs.nd}.` },
+        { t: `${rs.nd >= 5 ? `${rs.nd} is 5 or more, so round up` : `${rs.nd} is less than 5, so the digits you keep stay the same`}${k - L > 0 ? ', and fill the places up to the point with zeros' : ''}: `, v: res, form: 'digits' }],
+      traps: dropSame(res, traps) };
+  } });
+
+  function messy(r, f, k) { // a number with 3 significant figures that rounds to f × 10^k at 1 significant figure, but is not exactly that
+    let j, m, g = 0;
+    do { j = r.int(-4, 4); m = r.int(0, 9); } while (j === 0 && m === 0 && g++ < 50);
+    return { X: (f * 10 + j) * 10 + m, k: k - 2 };
+  }
+  const v1 = ([f, k]) => F(f * 10 ** Math.max(k, 0), 10 ** Math.max(-k, 0)); // f × 10^k as a fraction
+  const endsOk = (fr, dp) => { let d = fr[1], n = 0; while (d % 10 === 0) { d /= 10; n++; } while (d % 2 === 0) { d /= 2; n++; } while (d % 5 === 0) { d /= 5; n++; } return d === 1 && n <= dp; }; // a decimal that ends within dp places
+  const fdec = (fr) => { let d = 0; while ((fr[0] * 10 ** d) % fr[1] !== 0) d++; return decStr(fr[0] * 10 ** d / fr[1], -d); };
+  def('estimate', { title: 'Estimating by rounding to 1 significant figure', calc: false, make(r) {
+    const kind = r.pick(['frac', 'frac', 'frac', 'sum', 'sq']);
+    let A, B, C, E, top, g = 0;
+    const pickR = (ks) => [r.int(2, 9), r.pick(ks)];
+    do {
+      E = null; top = null;
+      A = pickR([-1, 0, 0, 1, 1, 2]); B = pickR([0, 0, 1, 1, 2]); C = pickR([-2, -1, -1, 0, 1]);
+      const a = v1(A), b = v1(B), c = v1(C);
+      if (kind === 'frac') { top = F(a[0] * b[0], a[1] * b[1]); E = F(top[0] * c[1], top[1] * c[0]); }
+      else if (kind === 'sum') { if (A[1] !== B[1]) continue; top = F(a[0] * b[1] + b[0] * a[1], a[1] * b[1]); E = F(top[0] * c[1], top[1] * c[0]); }
+      else { top = F(a[0] * a[0], a[1] * a[1]); E = F(top[0] * b[0], top[1] * b[1]); }
+    } while ((!E || !top || !endsOk(E, 2) || E[0] / E[1] > 100000 || E[0] / E[1] < 0.01 || !endsOk(top, 3)) && g++ < 500);
+    const show = (R) => fdec(v1(R)), ra = show(A), rb = show(B), rc = show(C), ma = messy(r, ...A), mb = messy(r, ...B), mc = messy(r, ...C);
+    const tA = decStr(ma.X, ma.k), tB = decStr(mb.X, mb.k), tC = decStr(mc.X, mc.k), Et = fdec(E), Tt = fdec(top), traps = [];
+    let q, steps;
+    if (kind === 'sq') {
+      q = `By rounding each number to 1 significant figure, estimate the value of ${tA}² × ${tB}.`;
+      steps = [{ t: `Round each number to 1 significant figure: ${tA} ≈ ${ra} and ${tB} ≈ ${rb}.` }, { t: `${ra}² = `, v: Tt }, { t: `${Tt} × ${rb} = `, v: Et }];
+      const dbl = F(2 * v1(A)[0] * v1(B)[0], v1(A)[1] * v1(B)[1]);
+      traps.push({ v: fv(dbl), msg: `${ra}² means ${ra} × ${ra}, not ${ra} × 2.` });
+    } else {
+      const sum = kind === 'sum', qe = sum ? `{f:${tA} + ${tB}|${tC}}` : `{f:${tA} × ${tB}|${tC}}`;
+      q = `By rounding each number to 1 significant figure, estimate the value of ${qe}.`;
+      steps = [{ t: `Round each number to 1 significant figure: ${tA} ≈ ${ra}, ${tB} ≈ ${rb} and ${tC} ≈ ${rc}.` }, { t: `${ra} ${sum ? '+' : '×'} ${rb} = `, v: Tt }, { t: `${Tt} ÷ ${rc} = `, v: Et }];
+      const c = v1(C);
+      if (c[0] < c[1]) traps.push({ v: fv(F(top[0] * c[0], top[1] * c[1])), msg: `Divide by ${rc}, do not multiply. Dividing by a number less than 1 makes the answer bigger.` });
+      if (sum) { const a = v1(A), b = v1(B), bc = F(b[0] * c[1], b[1] * c[0]); traps.push({ v: fv(F(a[0] * bc[1] + bc[0] * a[1], a[1] * bc[1])), msg: 'The fraction line works like brackets: add the top first, then divide.' }); }
+    }
+    // a number that should round up, rounded down instead
+    const list = kind === 'sq' ? [[ma, A, 'a'], [mb, B, 'b']] : [[ma, A, 'a'], [mb, B, 'b'], [mc, C, 'c']];
+    for (const [mm, R] of list) {
+      const second = Math.floor(mm.X / 10) % 10;
+      if (second >= 5) { // rounded down to (f − 1)
+        const Rd = [R[0] - 1, R[1]], v = (X) => v1(X === R ? Rd : X);
+        let wrong;
+        if (kind === 'sq') { const a = v(A); wrong = F(a[0] * a[0] * v(B)[0], a[1] * a[1] * v(B)[1]); }
+        else { const a = v(A), b = v(B), c = v(C), t = kind === 'sum' ? F(a[0] * b[1] + b[0] * a[1], a[1] * b[1]) : F(a[0] * b[0], a[1] * b[1]); wrong = F(t[0] * c[1], t[1] * c[0]); }
+        traps.push({ v: fv(wrong), msg: `${decStr(mm.X, mm.k)} rounds to ${show(R)}: its second figure is ${second}, which is 5 or more, so round up.` });
+        break;
+      }
+    }
+    return { p: { kind, A, B, C }, q, ans: { type: 'num', v: Et }, steps, traps: dropSame(Et, traps).filter((t) => endsOk(parseNum(t.v).f, 3)) };
+  } });
+
+  const CTX_UP = [ // [question with #S and #T, what is counted, S from, S to, T from, T to]: a part-full one is still needed, so round up
+    ['Each tin of paint covers #S m². How many tins do you need to paint #T m² of fence?', 'tins', 8, 15, 40, 160],
+    ['A gondola cabin holds #S people. How many cabins are needed to take #T people up the hill?', 'cabins', 6, 10, 20, 100, [6, 8, 10]],
+    ['A chairlift chair seats #S skiers. How many chairs are needed for #T skiers to go up at the same time?', 'chairs', 4, 6, 18, 60, [4, 6]],
+    ['Biscuits come in packets of #S. How many packets do you need for #T biscuits?', 'packets', 10, 24, 50, 200],
+    ['Each car can take #S students. How many cars are needed for #T students?', 'cars', 3, 4, 10, 40]];
+  const CTX_DOWN = [ // only full ones count, so round down
+    ['Egg boxes hold #S eggs. How many boxes can be filled from #T eggs?', 'boxes', 6, 12, 40, 150, [6, 10, 12]], // real boxes, never 7 or 11 (N18/N19 writer, 7 Dec 2026)
+    ['Tickets cost $#S each. How many tickets can you buy with $#T?', 'tickets', 6, 15, 40, 150],
+    ['A rope #T m long is cut into pieces #S m long. How many whole pieces can be cut?', 'pieces', 3, 7, 20, 80],
+    ['A netball team needs #S players. How many full teams can be made from #T students?', 'teams', 7, 7, 20, 80]];
+  def('round-context', { title: 'Rounding up or down to fit the problem', calc: false, make(r) {
+    const up = r.chance(0.5), [tpl, what, s1, s2, t1, t2, sizes] = r.pick(up ? CTX_UP : CTX_DOWN);
+    let S, T, g = 0;
+    do { S = sizes ? r.pick(sizes) : r.int(s1, s2); T = r.int(Math.max(t1, 2 * S + 1), t2); } while (T % S === 0 && g++ < 100);
+    const Q = Math.floor(T / S), rem = T % S, res = up ? Q + 1 : Q, traps = [];
+    const steps = [{ t: `${T} ÷ ${S} = ${Q} remainder ${rem}` },
+      up ? { t: `${Q} ${what} are not enough, because ${Q} × ${S} = ${Q * S}, which is less than ${T}. So you need one more: `, v: fmt(res) }
+        : { t: `Only full ones count: ${Q + 1} ${what} would need ${(Q + 1) * S}, which is more than ${T}. So the answer is `, v: fmt(res) }];
+    traps.push(up ? { v: fmt(Q), msg: `${Q} × ${S} = ${Q * S}, which is less than ${T}, so ${Q} ${what} are not enough. Round up.` }
+      : { v: fmt(Q + 1), msg: `${Q + 1} × ${S} = ${(Q + 1) * S}, which is more than ${T}, so there are not enough for ${Q + 1} ${what}. Round down.` });
+    if (endsOk(F(T, S), 3)) traps.push({ v: fdec(F(T, S)), msg: `That is ${T} ÷ ${S} exactly, but the answer must be a whole number of ${what}.` });
+    return { p: { up, what, S, T }, q: tpl.replace('#S', S).replace('#T', T), ans: { type: 'num', v: fmt(res), unit: what }, steps, traps };
+  } });
+
+  /* =========================================================================================
+     N20, N21 Upper and lower bounds (C1.10, E1.10)
+     ========================================================================================= */
+  const BOUND_ITEMS = [ // [the thing, its noun, unit, letter]
+    ['The length of a ski', 'the length', 'm', 'L'], ['The mass of a bag of apples', 'the mass', 'kg', 'M'], ['The time for a 100 m sprint', 'the time', 's', 'T'],
+    ['The height of a tomato plant', 'the height', 'cm', 'H'], ['The volume of water in a jug', 'the volume', 'litres', 'V']];
+  const BOUND_RANGE = { m: [1.5, 2.1], kg: [1.2, 4.8], s: [11.5, 16], cm: [10, 60], litres: [0.5, 2] };
+  const BOUND_BIG = [ // [the thing, its noun, unit, letter, values from, to, rounded to the nearest]
+    ['The height of a hill', 'the height', 'm', 'H', 400, 2500, 10], ['The distance from Queenstown to a ski field', 'the distance', 'km', 'D', 15, 60, 1],
+    ['The mass of a car', 'the mass', 'kg', 'M', 1000, 2400, 100], ['The length of a tramping track', 'the length', 'km', 'L', 5, 90, 5],
+    ['The area of a sports field', 'the area', 'm²', 'A', 5000, 9000, 100]];
+  def('bounds', { title: 'Upper and lower bounds', calc: false, make(r) {
+    const kind = r.pick(['dp', 'dp', 'near', 'near', 'sf', 'interval', 'interval']), upper = r.chance(0.5);
+    let thing, noun, unit, letter, X, d, accTxt, uTxt; // the value is X × 10^−d; it was rounded to the nearest 10^(−d) × U
+    let U = 1;
+    if (kind === 'near' || (kind === 'interval' && r.chance(0.4))) {
+      let lo, hi;
+      [thing, noun, unit, letter, lo, hi, U] = r.pick(BOUND_BIG); d = 0;
+      X = U * r.int(Math.ceil(lo / U), Math.floor(hi / U));
+      accTxt = U === 1 ? `the nearest ${unit === 'km' ? 'kilometre' : 'whole number'}` : `the nearest ${U} ${unit}`;
+      uTxt = U === 1 ? '1' : `${U}`;
+    } else if (kind === 'sf') {
+      d = 0; const n = 2;
+      [thing, noun, unit, letter] = r.pick([['The volume of water in a tank', 'the volume', 'litres', 'V'], ['The mass of sand in a truck', 'the mass', 'kg', 'M']]);
+      const kk = unit === 'kg' ? 2 : r.pick([2, 3]); // a truck carries thousands of kilograms, a farm tank tens of thousands of litres
+      U = 10 ** kk; X = nzDigits(r, n) * U; accTxt = sfW(n); uTxt = `${U}`;
+    } else {
+      [thing, noun, unit, letter] = r.pick(BOUND_ITEMS); d = unit === 'cm' ? 1 : r.pick([1, 1, 2]); // nobody measures a plant to 0.01 cm
+      const [lo, hi] = BOUND_RANGE[unit];
+      X = r.int(Math.round(lo * 10 ** d), Math.round(hi * 10 ** d)); accTxt = dpW(d); uTxt = fixedStr(1, d);
+    }
+    // work in tenths of the last place: bounds are X ± U/2
+    const D2 = d + 1, X2 = X * 10, H2 = 5 * U, lo2 = X2 - H2, hi2 = X2 + H2;
+    const t = (v2) => { const s = fixedStr(v2, D2); return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s; };
+    const x = fixedStr(X, d), lo = t(lo2), hi = t(hi2), h = t(H2), next = t(X2 + 10 * U);
+    const stmt = `${thing} is ${x} ${unit}, correct to ${accTxt}.`;
+    if (kind === 'interval') {
+      const right = `${lo} ≤ ${letter} < ${hi}`, wrongs = [`${lo} < ${letter} ≤ ${hi}`, `${t(X2 - 10 * U)} ≤ ${letter} < ${t(X2 + 10 * U)}`, `${x} ≤ ${letter} < ${hi}`];
+      const opts = r.shuffle([right, ...wrongs]);
+      return { p: { kind, X, d, U }, q: `${stmt} ${cap(noun)} is ${letter} ${unit}. Which of these shows the possible values of ${letter}?`, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) },
+        steps: [{ t: `Half of ${uTxt} is ${h}, so ${noun} is between ${lo} and ${hi}.` }, { t: `${lo} rounds up to ${x}, so it is included (≤). ${hi} would round up to ${next}, so it is left out (<).` }, { t: 'So the answer is ', v: right, type: 'text' }],
+        traps: [{ v: opts.indexOf(wrongs[0]), msg: `The signs are the wrong way round: ${lo} rounds up to ${x}, so it belongs (≤), but ${hi} rounds to ${next}, so it does not (<).` },
+          { v: opts.indexOf(wrongs[1]), msg: `Use half of ${uTxt}, not all of it: the bounds are ${h} either side of ${x}.` },
+          { v: opts.indexOf(wrongs[2]), msg: `${noun[0].toUpperCase() + noun.slice(1)} could be below ${x} too: anything from ${lo} rounds up to ${x}.` }] };
+    }
+    const res = upper ? hi : lo, traps = [{ v: upper ? t(X2 + 10 * U) : t(X2 - 10 * U), msg: `Use half of ${uTxt}, not all of it: the bounds are ${h} either side of ${x}.` }];
+    if (upper) traps.push({ v: t(hi2 - (d === 0 ? 10 : 1)), msg: `The upper bound is ${hi} exactly. Every value just below it rounds to ${x}, so ${hi} is where the rounding changes.` });
+    if (kind === 'sf') traps.push({ v: upper ? t(X2 + 5) : t(X2 - 5), msg: `${x} to ${accTxt} is rounded to the nearest ${U}, not the nearest whole number, so the bounds are ${h} either side.` });
+    return { p: { kind, X, d, U, upper }, q: `${stmt} Write down the ${upper ? 'upper' : 'lower'} bound of ${noun}.`, ans: { type: 'num', v: res, unit },
+      steps: [{ t: `${kind === 'near' ? `Rounded to ${accTxt}` : `Correct to ${accTxt} means rounded to the nearest ${uTxt}${kind === 'dp' ? '' : ` ${unit}`}`}, so ${noun} could be up to half of ${uTxt} either side of ${x}. Half of ${uTxt} is ${h}.` },
+        { t: upper ? `So the upper bound is ${x} + ${h} = ` : `So the lower bound is ${x} ${MI} ${h} = `, v: res }],
+      traps: dropSame(res, traps) };
+  } });
+
+  def('bounds-calc', { title: 'Bounds in calculations', calc: true, ext: true, make(r) {
+    const kind = r.pick(['perim', 'area', 'area', 'speed', 'speed', 'diff']), upper = r.chance(0.5), big = upper ? 'upper' : 'lower';
+    const T2 = (v2, dd) => { const s = fixedStr(v2, dd); return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s; };
+    if (kind === 'perim' || kind === 'area') {
+      const dp1 = r.chance(0.4), d = dp1 ? 1 : 0, a1 = dp1 ? r.int(21, 150) : r.int(5, 40), b1 = dp1 ? r.intEx(21, 150, [a1]) : r.intEx(4, 40, [a1]), a = Math.max(a1, b1), b = Math.min(a1, b1);
+      const acc = dp1 ? 'correct to 1 decimal place' : 'correct to the nearest centimetre', s = upper ? 1 : -1;
+      const A2 = a * 10 + s * 5, B2 = b * 10 + s * 5; // in tenths of the last place
+      const at = fixedStr(a, d), bt = fixedStr(b, d), ab = T2(A2, d + 1), bb = T2(B2, d + 1);
+      if (kind === 'perim') {
+        const P2 = 2 * (A2 + B2), res = T2(P2, d + 1), plain = fixedStr(2 * (a + b), d);
+        return { p: { kind, a, b, d, upper }, q: `A rectangle is ${at} cm long and ${bt} cm wide, both ${acc}. Work out the ${big} bound of its perimeter.`, ans: { type: 'num', v: res, unit: 'cm' },
+          steps: [{ t: `The ${big} bounds of the sides are ${ab} cm and ${bb} cm.` }, { t: `So the ${big} bound of the perimeter is 2 × (${ab} + ${bb}) = `, v: res }],
+          traps: dropSame(res, [{ v: plain, msg: `Use the ${big} bounds of the sides, not the measured lengths.` }, { v: T2(A2 + B2, d + 1), msg: 'The perimeter goes all the way round: two lengths and two widths.' }]) };
+      }
+      const area = (x2, y2) => fixedStr(x2 * y2, 2 * (d + 1)).replace(/0+$/, '').replace(/\.$/, '');
+      const res = area(A2, B2), mixed = area(a * 10 + 5 * s, b * 10 - 5 * s);
+      return { p: { kind, a, b, d, upper }, q: `A rectangle is ${at} cm long and ${bt} cm wide, both ${acc}. Work out the ${big} bound of its area.`, ans: { type: 'num', v: res, unit: 'cm²', allDigits: true },
+        steps: [{ t: `The ${big} bounds of the sides are ${ab} cm and ${bb} cm.` }, { t: `So the ${big} bound of the area is ${ab} × ${bb} = `, v: res, allDigits: true }],
+        traps: dropSame(res, [{ v: area(a * 10, b * 10), msg: `Use the ${big} bounds of the sides, not the measured lengths.` }, { v: mixed, msg: `For the ${big} bound of the area, use the ${big} bound of BOTH sides.` }]) };
+    }
+    if (kind === 'diff' && r.chance(0.5)) { // two different accuracies, so upper with upper is neither bound and has a value of its own (N21)
+      const rope = r.chance(0.5), s = upper ? 1 : -1, dd = rope ? 2 : 1; // rope in hundredths of a metre, tank in tenths of a litre
+      let A, b, g = 0;
+      do { A = rope ? r.int(20, 60) : 10 * r.int(15, 40); b = rope ? r.int(31, 159) : r.int(21, 99); } while (b % 10 === 0 && g++ < 50);
+      const A1 = A * (rope ? 100 : 10), B1 = b * 10, h1 = 50, h2 = 5; // half of 1 m or 10 litres, half of 0.1 m or 1 litre
+      const X = A1 + s * h1, Y = B1 - s * h2, res = T2(X - Y, dd), Xt = T2(X, dd), Yt = T2(Y, dd), unit = rope ? 'm' : 'litres', most = upper ? 'most' : 'least';
+      const q = rope ? `A rope is ${A} m long, correct to the nearest metre. A piece ${fixedStr(b, 1)} m long, correct to 1 decimal place, is cut off it. Work out the ${big} bound of the length of rope left.`
+        : `A water tank has ${A} litres of water in it, correct to the nearest 10 litres. You use ${b} litres of it, correct to the nearest litre. Work out the ${big} bound of the amount of water left in the tank.`;
+      const t1 = rope ? `For the ${most} rope left, start with the ${upper ? 'longest' : 'shortest'} rope and cut off the ${upper ? 'shortest' : 'longest'} piece: ${Xt} m and ${Yt} m.`
+        : `For the ${most} water left, start with the ${most} water and use the ${upper ? 'least' : 'most'}: ${Xt} litres and ${Yt} litres.`;
+      return { p: { kind, rope, A, b, upper }, q, ans: { type: 'num', v: res, unit },
+        steps: [{ t: t1 }, { t: `${Xt} ${MI} ${Yt} = `, v: res }],
+        traps: dropSame(res, [{ v: T2(A1 - B1, dd), msg: `Use the bounds, not the measured ${rope ? 'lengths' : 'amounts'}.` },
+          { v: T2(A1 + s * h1 - (B1 + s * h2), dd), msg: `${upper ? 'Upper' : 'Lower'} with ${upper ? 'upper' : 'lower'} gives neither bound when you take away. To leave the ${most}, ${rope ? `cut off the ${upper ? 'shortest' : 'longest'} piece` : `use the ${upper ? 'least' : 'most'} water`}.` },
+          { v: T2(A1 - s * h1 - (B1 + s * h2), dd), msg: `That is the ${upper ? 'lower' : 'upper'} bound, the ${upper ? 'least' : 'most'} that could be left.` }]) };
+    }
+    if (kind === 'diff') {
+      const [what, unit] = r.pick([['heights of two students', 'cm'], ['masses of two dogs', 'kg'], ['lengths of two skis', 'cm']]);
+      const a = unit === 'kg' ? r.int(20, 45) : r.int(150, 185), b = r.int(unit === 'kg' ? 8 : 120, a - 3);
+      const s = upper ? 1 : -1, res = T2((a * 10 + 5 * s) - (b * 10 - 5 * s), 1), plain = fmt(a - b);
+      const word = unit === 'kg' ? 'kilogram' : 'centimetre';
+      return { p: { kind, a, b, upper }, q: `The ${what} are ${a} ${unit} and ${b} ${unit}, both correct to the nearest ${word}. Work out the ${big} bound of the difference between them.`, ans: { type: 'num', v: res, unit },
+        steps: [{ t: `For the ${upper ? 'biggest' : 'smallest'} difference, take the ${upper ? 'biggest' : 'smallest'} first value and the ${upper ? 'smallest' : 'biggest'} second value: ${T2(a * 10 + 5 * s, 1)} and ${T2(b * 10 - 5 * s, 1)}.` },
+          { t: `${T2(a * 10 + 5 * s, 1)} ${MI} ${T2(b * 10 - 5 * s, 1)} = `, v: res }],
+        traps: dropSame(res, [{ v: plain, msg: `Use the bounds, not the measured values: the ${upper ? 'upper' : 'lower'} bound of the first value and the ${upper ? 'lower' : 'upper'} bound of the second.` },
+          { v: T2((a * 10 - 5 * s) - (b * 10 + 5 * s), 1), msg: `That is the ${upper ? 'smallest' : 'biggest'} difference. For the ${upper ? 'biggest' : 'smallest'}, take the ${upper ? 'upper' : 'lower'} bound of the first value and the ${upper ? 'lower' : 'upper'} bound of the second.` }]) };
+    }
+    // speed = distance ÷ time; the distance to the nearest 10 m, the time to the nearest second or tenth of a second
+    const Dm = r.int(10, 60) * 10, tdp = r.chance(0.5) ? 1 : 0, Tt = tdp ? r.int(Math.round(Dm * 10 / 9), Math.round(Dm * 10 / 4)) : r.int(Math.round(Dm / 9), Math.round(Dm / 4)); // 4 to 9 m/s
+    const T10 = tdp ? Tt : Tt * 10, half = tdp ? 1 : 10; // the time in tenths of a second; half its accuracy in twentieths
+    const D2 = Dm * 2 + (upper ? 10 : -10), t20 = T10 * 2 + (upper ? -half : half); // the distance in half metres, the time in twentieths of a second
+    const num = BigInt(D2) * 10n, den = BigInt(t20); // speed = (D2 / 2) ÷ (t20 / 20) = 10 × D2 ÷ t20
+    const res = fixedStr(Math.round(roundTo(num, den, 2) * 100), 2), tTxt = tdp ? fixedStr(Tt, 1) : fmt(Tt);
+    const dB = T2(D2 * 5, 1), tB = T2(t20 * 5, 2);
+    const wrongNum = BigInt(D2) * 10n, wrongDen = BigInt(T10 * 2 + (upper ? half : -half)); // the other end of the time
+    return { p: { kind, Dm, Tt, tdp, upper }, q: `A runner goes ${Dm} m, correct to the nearest 10 m, in ${tTxt} seconds, correct to the nearest ${tdp ? 'tenth of a second' : 'second'}. Work out the ${big} bound of the runner's average speed. Give your answer in metres per second, correct to 2 decimal places.`,
+      ans: { type: 'num', v: res, dp: 2, unit: 'm/s' },
+      steps: [{ t: `For the ${upper ? 'fastest' : 'slowest'} speed, divide the ${upper ? 'longest' : 'shortest'} distance by the ${upper ? 'shortest' : 'longest'} time: ${dB} m and ${tB} s.` },
+        { t: `${dB} ÷ ${tB} = ${calcShow(num, den)}` }, { t: 'Correct to 2 decimal places: ', v: res, dp: 2 }],
+      traps: dropSame(res, [{ v: fixedStr(Math.round(roundTo(wrongNum, wrongDen, 2) * 100), 2), msg: `For the ${upper ? 'fastest' : 'slowest'} speed, use the ${upper ? 'SHORTEST' : 'LONGEST'} time: ${upper ? 'less' : 'more'} time means ${upper ? 'faster' : 'slower'}.` },
+        { v: fixedStr(Math.round(roundTo(BigInt(Dm) * 10n, BigInt(T10), 2) * 100), 2), msg: 'Use the bounds, not the measured values.' }]) };
+  } });
+
+  /* =========================================================================================
      Answer checking
      ========================================================================================= */
   const norm = (s) => String(s == null ? '' : s).replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim();
   function parseNum(raw, opts = {}) { // typed text to a fraction [n, d], or null; also says how it was written
     let s = norm(raw).replace(/^[a-z]\s*=\s*/i, '').replace(/^\$\s*/, '').replace(/\s*(°c|°|degrees|%|mm²|cm²|m²|km²|mm³|cm³|m³|mm|cm|km|m|kg|g|ml|litres?|l|years?|hours?|days?|minutes?|seconds?|people)\s*$/i, '').replace(/,(?=\d{3}\b)/g, '');
+    if (!s.includes('/')) s = s.replace(/(\d) (?=\d{3}(?!\d))/g, '$1'); // 4 700 000, grouped in threes
     let neg = false;
     if (/^-/.test(s)) { neg = true; s = s.slice(1).trim(); }
     let m, f, how;
@@ -2552,7 +3262,7 @@
 
   /* polynomial expressions: a map from monomial ("x^2*y") to a fraction coefficient */
   function parseExpr(raw) {
-    const s = norm(raw).replace(/[×·*]/g, '*').replace(/÷/g, '/').replace(/²/g, '^2').replace(/³/g, '^3');
+    const s = norm(raw).replace(/[×·*]/g, '*').replace(/÷/g, '/').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (m) => '^' + m.split('').map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c)).join(''));
     const toks = s.match(/\d+(?:\.\d+)?|[a-zA-Zπ]|[-+*/^()]/g);
     if (!toks || toks.join('') !== s.replace(/\s+/g, '')) return null;
     let i = 0;
@@ -2607,10 +3317,45 @@
     return fs;
   }
 
+  /* standard form: "3.2 × 10^−4", "3.2×10⁻⁴", "3.2 x 10^-4", or an ordinary number. The value is D × 10^k (D the digits,
+     with no zeros at either end), so two ways of writing the same number compare equal exactly, however big or small */
+  function parseSF(raw) {
+    const s = norm(raw).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+/g, (m) => '^' + m.split('').map((c) => (c === '⁻' ? '-' : '⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).join('')).replace(/\s+/g, '');
+    let m, mant, e = 0, plain = false;
+    if ((m = s.match(/^(-?\d*\.?\d+)[×x*]10(?:\^\(?(-?\d+)\)?)?$/i))) { mant = m[1]; e = m[2] === undefined ? 1 : +m[2]; }
+    else if ((m = s.match(/^(-?\d*\.?\d+)$/))) { mant = m[1]; plain = true; }
+    else return null;
+    const neg = mant[0] === '-';
+    if (neg) mant = mant.slice(1);
+    const [w, f = ''] = mant.split('.');
+    let D = (w + f).replace(/^0+/, ''), k = e - f.length;
+    if (!D) return { neg: false, D: '0', k: 0, std: false, plain };
+    while (D.endsWith('0')) { D = D.slice(0, -1); k++; }
+    const mv = Number(mant);
+    return { neg, D, k, std: !plain && mv >= 1 && mv < 10, plain };
+  }
+  const sameSF = (a, b) => a.neg === b.neg && a.D === b.D && a.k === b.k;
+
   function check(ans, raw, traps) {
     const t = norm(raw);
     if (!t) return { ok: false, empty: true };
     const trapFor = (test) => (traps || []).find((tr) => test(tr.v));
+    if (ans.type === 'sf') { // standard form: the right value, then the right form
+      const want = parseSF(ans.v), got = parseSF(raw);
+      if (!got) return { ok: false, msg: 'Type it like 3.2 × 10⁻⁴: the number, then the × 10ⁿ key, then the power.' };
+      if (!sameSF(want, got)) {
+        const tr = trapFor((v) => { const p = parseSF(v); return p && sameSF(p, got); });
+        if (tr) return { ok: false, msg: tr.msg };
+        // an exact answer of 4 or more figures (2.646 × 10⁵) typed rounded or cut short (2.65 × 10⁵): nearly, as N17 says to write an exact answer in full (and D03's allDigits)
+        const val = (x) => (x.neg ? -1 : 1) * Number(x.D) * 10 ** x.k;
+        if (want.D.length > 3 && got.D.length < want.D.length && got.neg === want.neg && Math.abs(val(got) - val(want)) < 10 ** (want.k + want.D.length - 3)) return { ok: false, nearly: true, msg: 'So close. This answer is exact, so write every digit instead of rounding it.' };
+        if (got.D === want.D && got.neg === want.neg) return { ok: false, msg: 'The digits are right, but the power of 10 is not. Count how many places the decimal point moves.' };
+        return { ok: false, msg: '' };
+      }
+      if (got.plain) return { ok: false, nearly: true, msg: 'Right value. Now write it in standard form: a number at least 1 and less than 10, times a power of 10.' };
+      if (!got.std) return { ok: false, nearly: true, msg: 'Equal, but not standard form: the number in front must be at least 1 and less than 10.' };
+      return { ok: true };
+    }
     if (ans.type === 'choice') {
       const k = Number(raw), ok = k === ans.answer;
       const tr = ok ? null : (traps || []).find((x) => x.v === k);
@@ -2671,6 +3416,10 @@
       if (!polyEq(want, got)) return { ok: false, msg: tr ? tr.msg : '' };
       if ((ans.form === 'expanded' || ans.form === 'expsimp') && /[()]/.test(t)) return { ok: false, nearly: true, msg: 'That is equal, but the bracket is still there. Multiply it out.' };
       if ((ans.form === 'simplified' || ans.form === 'expsimp') && topTerms(raw) > topTerms(ans.v)) return { ok: false, nearly: true, msg: 'Equal, but not fully simplified. Collect the like terms.' };
+      if (ans.form === 'mono') { // one term: a number, then each letter once with its power (12x⁷y²)
+        const u = t.replace(/\s+/g, ''), ls = u.match(/[a-zA-Z]/g) || [];
+        if (/[()×*·÷/+]/.test(u) || /.-/.test(u) || new Set(ls).size !== ls.length) return { ok: false, nearly: true, msg: 'That is equal, but simplify it to one term: a number, then each letter once with its power.' };
+      }
       if (ans.form === 'factorised') { // a common factor, then one bracket, with nothing left in common inside the bracket
         const m = t.replace(/\s+/g, '').match(/^(-?\d*(?:[a-zA-Z](?:\^\d+|[²³])?)*)\((.+)\)$/);
         const inner = m && m[1] !== '' && m[1] !== '-' ? parseExpr(m[2]) : null;
@@ -2709,6 +3458,10 @@
       return { ok: false, msg: '' };
     }
     const h = got.how;
+    // a rounded answer written to its accuracy (form 'digits'): 2.40 to 2 decimal places, 3.00 to 3 significant figures
+    if (ans.form === 'digits' && (h.kind === 'dec' || h.kind === 'int') && (h.dp || 0) !== (want.how.dp || 0)) {
+      return { ok: false, nearly: true, msg: (h.dp || 0) < (want.how.dp || 0) ? 'Right value, but write the zeros at the end too: they show how accurate the answer is.' : 'Right value, but give it to exactly the accuracy the question asks for.' };
+    }
     if (ans.simplest && (h.kind === 'frac' || h.kind === 'mixed') && gcd(h.n, h.d) !== 1) return { ok: false, nearly: true, msg: 'Right value, but not in its simplest form. Divide the top and bottom by a common factor.' };
     if (ans.form === 'mixed' && h.kind !== 'mixed') return { ok: false, nearly: true, msg: 'Right value. Now write it as a mixed number, like 2 3/4.' };
     if (ans.form === 'improper' && h.kind === 'mixed') return { ok: false, nearly: true, msg: 'Right value. Now write it as an improper fraction, like 11/4.' };
@@ -2720,7 +3473,11 @@
   /* what kind of keypad a question needs */
   function keypad(ans) {
     if (ans.type === 'choice') return null;
-    if (ans.type === 'expr') { const letters = [...new Set((ans.v.match(/[a-zπ]/gi) || []))]; return { kind: 'expr', letters, sq: /[²^]/.test(ans.v) }; }
+    if (ans.type === 'expr') { // a ^ key for any power but a lone ² (x⁸, 25x⁶y²)
+      const letters = [...new Set((ans.v.match(/[a-zπ]/gi) || []))], sups = ans.v.match(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g) || [];
+      return { kind: 'expr', letters, sq: /[²^]/.test(ans.v), pow: /\^/.test(ans.v) || sups.some((x) => x !== '²') };
+    }
+    if (ans.type === 'sf') return { kind: 'sf' };
     if (ans.type === 'ratio') return { kind: 'ratio' };
     if (ans.type === 'pf') return { kind: 'pf' };
     if (ans.type === 'list' || ans.type === 'pair') return { kind: ans.type };
@@ -2751,23 +3508,39 @@
 
   const FR_H = '<span class="fr"><span>[^<]*</span><span>[^<]*</span></span>'; // a fraction once marked up (its parts hold no tags yet)
   const EQ_FRAC = new RegExp(` = ((?:<span class="mx">[^<]*${FR_H}</span>)|${FR_H})`, 'g');
+  const FR_ANY = `(?:<span class="mx">[^<]*${FR_H}</span>|${FR_H})`; // a fraction or a mixed number, once marked up
+  const FR_PUNCT_EQ = new RegExp(`(<span class="eqf">= ${FR_ANY}</span>)([.,;:?!])`, 'g'); // "= fraction" with its full stop
+  const FR_PUNCT = new RegExp(`(${FR_ANY})([.,;:?!])`, 'g'); // a fraction with its full stop, comma or question mark
+  const BR_FRAC = new RegExp(`\\((−?${FR_H})\\)((?:<sup>[^<]*</sup>|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)?)`, 'g'); // a fraction in brackets, with its power: ({2/5})⁻²
   const UNIT_NB = /([0-9]) (mm|cm|km|m|kg|g|ml|litres|litre|°C)(?![A-Za-z0-9_])/g; // a number never ends a line with its unit on the next (as maths_markup)
   const PT_NB = /\((\u2212?[0-9]+(?:\.[0-9]+)?), (\u2212?[0-9]+(?:\.[0-9]+)?)\)/g; // nor a point split after its comma
+  const RATIO_NB = /([0-9]) : (?=[0-9A-Za-z])|([A-Za-z]) : (?=[0-9])/g; // nor a ratio split at its colon, 2 : 3 (as maths_markup)
+  const SF_NB = /([0-9⁰¹²³⁴⁵⁶⁷⁸⁹)}]) × (10(?:\^|[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]))/g; // nor standard form split before its × 10⁴ (as maths_markup)
+  // a whole number of 5 or more digits in groups of three, 150 000 000, as Cambridge prints it (not inside markup such as {1/10000}, nor a number
+  // cut with | in a rounding step, 9|66024; as maths_markup)
+  const grpN = (s) => s.split(/(\{[^{}]*\})/).map((p, i) => (i % 2 ? p : p.replace(/(^|[^\d.|])(\d{5,})(?![\d|])/g, (m, pre, d) => pre + d.replace(/\B(?=(\d{3})+$)/g, '\u00a0')))).join('');
   function mtx(s) {
     let h = escH(s);
-    h = h.replace(UNIT_NB, '$1\u00a0$2').replace(PT_NB, '($1,\u00a0$2)'); // before any markup turns into HTML
+    h = h.replace(UNIT_NB, '$1\u00a0$2').replace(PT_NB, '($1,\u00a0$2)').replace(SF_NB, '$1\u00a0×\u00a0$2').replace(RATIO_NB, (m, a, b) => `${a || b}\u00a0:\u00a0`); // before any markup turns into HTML
+    h = grpN(h);
     h = h.replace(/\{nl:([^{}]+)\}/g, (m, body) => nlSVG(body));
+    h = h.replace(/\^\{([^{}]+)\}/g, '<sup>$1</sup>'); // a power such as 8^{2/3} or 5^{x + 1}, before the fractions read {2/3}
     h = h.replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, '<span class="fr"><span>$1</span><span>$2</span></span>');
     h = h.replace(/\{(\d+) (\d+|□)\/(\d+|□)\}/g, '<span class="mx">$1<span class="fr"><span>$2</span><span>$3</span></span></span>');
     h = h.replace(/\{(\d+|□|\?)\/(\d+|□|\?)\}/g, '<span class="fr"><span>$1</span><span>$2</span></span>');
     h = h.replace(/\{(tb|sl):([^{}]+)\}/g, (m, k, body) => tbHTML(body, k === 'sl')); // after the fractions, so a cell can hold one
     h = h.replace(EQ_FRAC, ' <span class="eqf">= $1</span>'); // "C =" never ends a line with its fraction on the next (as maths_markup in build_app.py)
-    h = h.replace(/ (=|&lt;|&gt;|≤|≥) /g, ' $1 '); // nor "x" with "> −2" on the next line: no-break spaces round a sign
+    h = h.replace(FR_PUNCT_EQ, '<span class="nw">$1$2</span>').replace(FR_PUNCT, '<span class="nw">$1$2</span>'); // nor a fraction with its full stop on the next line (as maths_markup)
+    h = h.replace(/ (=|≈|&lt;|&gt;|≤|≥) /g, ' $1 '); // nor "x" with "> −2" on the next line: no-break spaces round a sign
+    h = h.replace(/\^(−?\d+|[a-zA-Z])/g, '<sup>$1</sup>'); // 2^n, x^12 (as maths_markup)
+    h = h.replace(BR_FRAC, '<span class="nw">($1)$2</span>'); // never ")⁻²" alone at the start of a line (as maths_markup)
+    h = h.replace(/([0-9A-Za-z])<sup>−/g, '$1\u2060<sup>−'); // nor a negative power cut from its number, 10 | ⁻⁴: a word joiner (as maths_markup)
     h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
     return h;
   }
   function showVal(v, type) { // a value (answer or blank) as markup for display
     let s = String(v);
+    if (type === 'sf') return s; // already shown as 3.2 × 10⁻⁴
     if (type === 'text' || type === 'expr' || type === 'pf' || type === 'ratio') return s.replace(/-/g, MI).replace(/:/g, ' : ');
     if (type === 'list') return s.split(/\s*,\s*/).map((x) => showVal(x, 'num')).join(', ');
     if (type === 'pair') { const [a, b] = s.split(/\s*,\s*/); return `x = ${showVal(a, 'num')}, y = ${showVal(b, 'num')}`; }
@@ -2787,6 +3560,6 @@
     return q;
   }
 
-  const G = { SK, make, check, keypad, mtx, showVal, parseNum, parseExpr, polyEq, parsePf, MI };
+  const G = { SK, make, check, keypad, mtx, showVal, parseNum, parseExpr, polyEq, parsePf, parseSF, MI };
   if (typeof module !== 'undefined' && module.exports) module.exports = G; else root.G = G;
 })(typeof window !== 'undefined' ? window : globalThis);
