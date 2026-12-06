@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261204-175103';
+const VERSION = '20261206-180748';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -685,7 +685,7 @@ function kpPress(x) {
 const cleanTyped = (raw) => String(raw || '').replace(/[%$]/g, '').replace(/\s*°\s*C?\s*$/i, '').trim(); // a unit typed on a computer keyboard is not an error
 // maths markup as plain text, for the sheet and the own-words log ({3/4} becomes 3/4)
 const mpPart = (x) => (/^([A-Za-z]+|\d+(\.\d+)?)$/.test(x.trim()) ? x.trim() : `(${x.trim()})`); // brackets only where they are needed
-const MP = (s) => String(s == null ? '' : s).replace(/\{nl:[^{}]+\}/g, '(number line)').replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, (_, a, b) => `${mpPart(a)}/${mpPart(b)}`).replace(/\{(\d+) (\d+)\/(\d+)\}/g, '$1 $2/$3').replace(/\{([^{}/]+)\/([^{}]+)\}/g, '$1/$2').replace(/\*\*/g, '');
+const MP = (s) => String(s == null ? '' : s).replace(/\{nl:[^{}]+\}/g, '(number line)').replace(/\{(?:tb|sl):[^{}]+\}/g, '(table)').replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, (_, a, b) => `${mpPart(a)}/${mpPart(b)}`).replace(/\{(\d+) (\d+)\/(\d+)\}/g, '$1 $2/$3').replace(/\{([^{}/]+)\/([^{}]+)\}/g, '$1/$2').replace(/\*\*/g, '');
 function ansPlain(inst) {
   const a = inst.ans;
   if (a.type === 'choice') return MP(a.options[a.answer]);

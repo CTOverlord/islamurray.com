@@ -22,6 +22,7 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background: var(--bg); color: var(--ink); min-height: 100vh;
+  overflow-wrap: break-word; /* a run glued by no-break spaces (1 m³ = 1000000 cm³) still breaks if it cannot fit a line */
   padding-bottom: calc(76px + env(safe-area-inset-bottom));
 }
 a { color: var(--accent); }
@@ -323,6 +324,15 @@ body.in-run .toast, body.parent .toast { bottom: calc(20px + env(safe-area-inset
 .fr > span:last-child { padding: 0 .15em; }
 .mx { white-space: nowrap; }
 .eqf { white-space: nowrap; } /* "= fraction" stays on one line; a no-break space keeps the letter before it */
+/* {tb:...} small tables and {sl:...} stem-and-leaf diagrams, inside question text (spans, so they are valid inside a paragraph) */
+.tb { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 10px 0; font-size: .92em; } /* the rows sit in an anonymous table; a table too wide for the phone scrolls sideways instead of spilling out of its card */
+.tb .tr { display: table-row; }
+.tb .th, .tb .td { display: table-cell; padding: 5px 10px; border: 1px solid var(--line); text-align: center; vertical-align: middle; }
+.tb .th { background: var(--panel-2); font-weight: 700; }
+.tb.sl .th, .tb.sl .td { border: 0; background: none; padding: 3px 10px; }
+.tb.sl .th { text-align: right; border-right: 2px solid currentColor; font-weight: 600; }
+.tb.sl .td { text-align: left; word-spacing: .45em; }
+@media (max-width: 420px) { .tb .th, .tb .td { padding: 4px 6px; } .tb.sl .th, .tb.sl .td { padding: 3px 8px; } }
 .q-text .fr, .opt .fr { font-size: .9em; }
 /* worked steps */
 .card.worked { margin-top: 12px; border-left: 4px solid var(--accent); }

@@ -1832,12 +1832,710 @@
     return { p: { kind }, q, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) }, steps, traps: traps.filter((t) => t.v >= 0 && t.v !== opts.indexOf(right)) };
   } });
 
+  /* ---------- A10 (Extended): solving inequalities, the integers in them, and points in a region ---------- */
+  const FLIP = { '<': '>', '>': '<', [LE]: GE, [GE]: LE }; // what a sign becomes when both sides are divided by a negative number
+  const SWAP = { '<': LE, [LE]: '<', '>': GE, [GE]: '>' }; // strict and inclusive mixed up
+  const IWORD = { '<': 'less than', [LE]: 'less than or equal to', '>': 'greater than', [GE]: 'greater than or equal to' };
+  const strictS = (s) => s === '<' || s === '>';
+  const undo = (b, what) => (b > 0 ? `Subtract ${b} from ${what}` : `Add ${-b} to ${what}`);
+  const undoMsg = (b) => (b > 0 ? `To undo + ${b}, subtract ${b} from both sides.` : `To undo ${MI} ${-b}, add ${-b} to both sides.`);
+  const holds = (a, s, b) => (s === '<' ? a < b : s === LE ? a <= b : s === '>' ? a > b : a >= b);
+  function pickIneq(r, right, cands) { // the right answer and up to three wrong ones, each from a named mistake
+    const seen = new Set([right]), wrong = cands.filter((c) => c && !seen.has(c.o) && seen.add(c.o)).slice(0, 3);
+    const opts = r.shuffle([right, ...wrong.map((c) => c.o)]);
+    return { ans: { type: 'choice', options: opts, answer: opts.indexOf(right) }, traps: wrong.map((c) => ({ v: opts.indexOf(c.o), msg: c.msg })) };
+  }
+  def('ineq-solve', { title: 'Solving inequalities', calc: false, ext: true, make(r) {
+    const kind = r.pick(['one', 'one', 'neg', 'both', 'both', 'double']);
+    const SY = ['<', LE, '>', GE];
+    let q, right, steps, cands, g = 0;
+    if (kind === 'one') {
+      const a = r.int(2, 9), k = r.int(-6, 12), b = r.intEx(-15, 15, [0]), S = r.pick(SY), c = a * k + b;
+      q = `Solve ${expr([[a, 'x'], [b, '']])} ${S} ${fmt(c)}.`;
+      right = `x ${S} ${fmt(k)}`;
+      steps = [stp(`${undo(b, 'both sides')}: ${a}x ${S} `, fmt(c - b)), { t: `Divide both sides by ${a}. ${a} is positive, so the sign stays as it is.` }, stp('So ', right, 'text')];
+      cands = [
+        { o: `x ${FLIP[S]} ${fmt(k)}`, msg: `Dividing by a positive number (${a}) keeps the sign as it is. Only multiplying or dividing by a negative number reverses it.` },
+        { o: `x ${S} ${fmt(c - b)}`, msg: `${a}x ${S} ${fmt(c - b)} is right so far. Now divide both sides by ${a}.` },
+        (c + b) % a === 0 && { o: `x ${S} ${fmt((c + b) / a)}`, msg: undoMsg(b) },
+        { o: `x ${SWAP[S]} ${fmt(k)}`, msg: `Keep the sign from the question. ${S} ${strictS(S) ? 'does not include the number itself, so the answer does not either' : 'includes the number itself, so the answer does too'}.` },
+      ];
+    } else if (kind === 'neg') {
+      const a = r.int(2, 6), k = r.intEx(-8, 8, [0]), b = r.int(1, 20), S = r.pick(SY), c = b - a * k;
+      q = `Solve ${b} ${MI} ${a}x ${S} ${fmt(c)}.`;
+      right = `x ${FLIP[S]} ${fmt(k)}`;
+      steps = [stp(`Subtract ${b} from both sides: ${MI}${a}x ${S} `, fmt(c - b)), { t: `Divide both sides by ${MI}${a}. Dividing by a negative number reverses the sign, so ${S} becomes ${FLIP[S]}.` }, stp('So ', right, 'text')];
+      cands = [
+        { o: `x ${S} ${fmt(k)}`, msg: `You divided by ${MI}${a}, a negative number, so the sign must reverse: ${S} becomes ${FLIP[S]}.` },
+        { o: `x ${FLIP[S]} ${fmt(-k)}`, msg: `Check the sign of the number. ${fmt(c - b)} ÷ (${MI}${a}) = ${fmt(k)}.` },
+        { o: `x ${SWAP[FLIP[S]]} ${fmt(k)}`, msg: `Reversing turns ${S} into ${FLIP[S]}. ${strictS(S) ? 'It is still strict, so the number itself is still not included.' : 'It still includes the number itself.'}` },
+      ];
+    } else if (kind === 'both') {
+      const left = r.chance(0.6), S = r.pick(SY);
+      let a, b, c, d, k;
+      do {
+        k = r.int(-6, 10); b = r.intEx(-12, 12, [0]);
+        if (left) { a = r.int(4, 9); c = r.int(1, a - 2); d = (a - c) * k + b; } else { a = r.int(1, 5); c = a + r.int(2, 5); d = b - (c - a) * k; }
+      } while ((d === 0 || Math.abs(d) > 60) && g++ < 100);
+      q = `Solve ${expr([[a, 'x'], [b, '']])} ${S} ${expr([[c, 'x'], [d, '']])}.`;
+      if (left) {
+        const m = a - c;
+        right = `x ${S} ${fmt(k)}`;
+        steps = [{ t: `Subtract ${term(c, 'x', true)} from both sides: ${expr([[m, 'x'], [b, '']])} ${S} ${fmt(d)}.` }, stp(`${undo(b, 'both sides')}: ${m}x ${S} `, fmt(d - b)),
+          { t: `Divide both sides by ${m}. ${m} is positive, so the sign stays as it is.` }, stp('So ', right, 'text')];
+        cands = [
+          { o: `x ${FLIP[S]} ${fmt(k)}`, msg: `Dividing by a positive number (${m}) keeps the sign as it is. Only multiplying or dividing by a negative number reverses it.` },
+          (d - b) % (a + c) === 0 && { o: `x ${S} ${fmt((d - b) / (a + c))}`, msg: `Subtracting ${term(c, 'x', true)} from both sides leaves ${m}x on the left, not ${a + c}x.` },
+          (d + b) % m === 0 && { o: `x ${S} ${fmt((d + b) / m)}`, msg: undoMsg(b) },
+          { o: `x ${SWAP[S]} ${fmt(k)}`, msg: `Keep the sign from the question. ${S} ${strictS(S) ? 'does not include the number itself, so the answer does not either' : 'includes the number itself, so the answer does too'}.` },
+        ];
+      } else {
+        const m = c - a;
+        right = `x ${FLIP[S]} ${fmt(k)}`;
+        steps = [{ t: `Subtract ${term(a, 'x', true)} from both sides, so that the x term stays positive: ${fmt(b)} ${S} ${expr([[m, 'x'], [d, '']])}.` },
+          stp(`${undo(d, 'both sides')}: `, fmt(b - d), '', { a: ` ${S} ${m}x.` }), { t: `Divide both sides by ${m}: ${fmt(k)} ${S} x.` },
+          stp(`${fmt(k)} ${S} x says the same as `, right, 'text')];
+        cands = [
+          { o: `x ${S} ${fmt(k)}`, msg: `${fmt(k)} ${S} x means x is ${IWORD[FLIP[S]]} ${fmt(k)}. Written with x first, that is x ${FLIP[S]} ${fmt(k)}.` },
+          (b + d) % m === 0 && { o: `x ${FLIP[S]} ${fmt((b + d) / m)}`, msg: undoMsg(d) },
+          { o: `x ${SWAP[FLIP[S]]} ${fmt(k)}`, msg: `Keep the sign from the question. ${S} ${strictS(S) ? 'does not include the number itself, so the answer does not either' : 'includes the number itself, so the answer does too'}.` },
+        ];
+      }
+    } else {
+      const a = r.int(2, 5), L = r.int(-6, 3), R = L + r.int(2, 6), b = r.intEx(-9, 9, [0]), S1 = r.pick(['<', LE]), S2 = r.pick(['<', LE]);
+      const p = a * L + b, qq = a * R + b;
+      q = `Solve ${fmt(p)} ${S1} ${expr([[a, 'x'], [b, '']])} ${S2} ${fmt(qq)}.`;
+      right = `${fmt(L)} ${S1} x ${S2} ${fmt(R)}`;
+      steps = [stp(`${undo(b, 'all three parts')}: ${fmt(p - b)} ${S1} ${a}x ${S2} `, fmt(qq - b)), { t: `Divide all three parts by ${a}. ${a} is positive, so both signs stay as they are.` }, stp('So ', right, 'text')];
+      cands = [
+        { o: `${fmt(p - b)} ${S1} x ${S2} ${fmt(R)}`, msg: `Divide all three parts by ${a}, including the left end. ${fmt(p - b)} ÷ ${a} = ${fmt(L)}.` },
+        { o: `${fmt(L)} ${S1} x ${S2} ${fmt(qq - b)}`, msg: `Divide all three parts by ${a}, including the right end. ${fmt(qq - b)} ÷ ${a} = ${fmt(R)}.` },
+        { o: `${fmt(L)} ${SWAP[S1]} x ${SWAP[S2]} ${fmt(R)}`, msg: `Keep each sign from the question: ${S1} on the left and ${S2} on the right.` },
+      ];
+    }
+    const { ans, traps } = pickIneq(r, right, cands);
+    return { p: { kind }, q, ans, steps, traps };
+  } });
+
+  const endTxt = (n, d) => { // the end n/d of a solved inequality: a whole number, a short decimal, or a mixed number
+    const f = F(n, d);
+    if (f[1] === 1) return fmt(f[0]);
+    if ([2, 4, 5].includes(f[1])) return fmt(f[0] / f[1]);
+    const A = Math.abs(f[0]), w = Math.floor(A / f[1]), rem = A % f[1];
+    return (f[0] < 0 ? MI : '') + (w ? mixM(w, rem, f[1]) : fm(rem, f[1]));
+  };
+  def('ineq-int', { title: 'Integers that satisfy an inequality', calc: false, ext: true, make(r) {
+    const kind = r.pick(['double', 'double', 'pos']);
+    const list = (lo, hi) => { const o = []; for (let k = lo; k <= hi; k++) o.push(fmt(k)); return o.join(', '); };
+    let q, steps, lo, hi, traps = [], g = 0;
+    const loWhy = (S, n, d) => (S === '<' ? `must be greater than ${endTxt(n, d)}` : (n % d === 0 ? `can equal ${endTxt(n, d)}` : `must be at least ${endTxt(n, d)}`));
+    const hiWhy = (S, n, d) => (S === '<' ? `must be less than ${endTxt(n, d)}` : (n % d === 0 ? `can equal ${endTxt(n, d)}` : `can be at most ${endTxt(n, d)}`));
+    const endTraps = (v, S, n, d, isLo) => { // the mistakes at one end: an integer end wrongly in or out, or a decimal end rounded the wrong way
+      const out = [];
+      if (n % d === 0) {
+        const E = n / d;
+        if (S === '<') out.push({ v: isLo ? list(E, hi) : list(lo, E), msg: `${v} must be ${isLo ? 'greater' : 'less'} than ${fmt(E)}, so ${fmt(E)} itself is not included.` });
+        else out.push({ v: isLo ? list(E + 1, hi) : list(lo, E - 1), msg: `${LE} means ${v} can equal ${fmt(E)}, so ${fmt(E)} is included.` });
+      } else if (isLo) out.push({ v: list(lo - 1, hi), msg: `${fmt(lo - 1)} is less than ${endTxt(n, d)}, so it is outside the inequality.` });
+      else out.push({ v: list(lo, hi + 1), msg: `${fmt(hi + 1)} is more than ${endTxt(n, d)}, so it is outside the inequality.` });
+      return out;
+    };
+    if (kind === 'double') {
+      let a, b, p, qq, S1, S2;
+      do {
+        a = r.int(2, 5); b = r.intEx(-9, 9, [0]); S1 = r.pick(['<', LE]); S2 = r.pick(['<', LE]);
+        p = r.int(-20, 10); qq = p + r.int(2 * a, 7 * a);
+        lo = Math.ceil((p - b) / a); if (S1 === '<' && (p - b) % a === 0) lo++;
+        hi = Math.floor((qq - b) / a); if (S2 === '<' && (qq - b) % a === 0) hi--;
+      } while ((hi - lo < 1 || hi - lo > 6 || ((p - b) % a === 0 && (qq - b) % a === 0 && r.chance(0.6))) && g++ < 200);
+      q = `List the integers n that satisfy ${fmt(p)} ${S1} ${expr([[a, 'n'], [b, '']])} ${S2} ${fmt(qq)}.`;
+      steps = [stp(`${undo(b, 'all three parts')}: ${fmt(p - b)} ${S1} ${a}n ${S2} `, fmt(qq - b)),
+        { t: `Divide all three parts by ${a}: ${endTxt(p - b, a)} ${S1} n ${S2} ${endTxt(qq - b, a)}.` },
+        stp('The smallest integer n can be is ', fmt(lo), '', { a: `, because n ${loWhy(S1, p - b, a)}.` }),
+        stp('The largest integer n can be is ', fmt(hi), '', { a: `, because n ${hiWhy(S2, qq - b, a)}.` }),
+        stp('So the integers are ', list(lo, hi), 'list')];
+      const lo0 = S1 === '<' ? p - b + 1 : p - b, hi0 = S2 === '<' ? qq - b - 1 : qq - b;
+      traps = [{ v: list(lo0, hi0), msg: `Those are the integers for ${a}n. Divide all three parts by ${a} first, then list the values of n.` },
+        ...endTraps('n', S1, p - b, a, true), ...endTraps('n', S2, qq - b, a, false)];
+    } else {
+      let a, b, c, S;
+      do {
+        a = r.int(2, 6); b = r.intEx(-12, 12, [0]); S = r.pick(['<', LE]); c = b + r.int(2 * a, 8 * a);
+        hi = Math.floor((c - b) / a); if (S === '<' && (c - b) % a === 0) hi--;
+      } while ((hi < 2 || hi > 7) && g++ < 200);
+      lo = 1;
+      q = `List the positive integers x that satisfy ${expr([[a, 'x'], [b, '']])} ${S} ${fmt(c)}.`;
+      steps = [stp(`${undo(b, 'both sides')}: ${a}x ${S} `, fmt(c - b)), { t: `Divide both sides by ${a}: x ${S} ${endTxt(c - b, a)}.` },
+        stp('The largest integer x can be is ', fmt(hi), '', { a: `, because x ${hiWhy(S, c - b, a)}.` }),
+        stp('Positive integers start at 1, so the integers are ', list(1, hi), 'list')];
+      traps = [{ v: list(0, hi), msg: '0 is not positive (it is neither positive nor negative), so leave it out.' }, ...endTraps('x', S, c - b, a, false)];
+    }
+    const right = list(lo, hi);
+    return { p: { kind }, q, ans: { type: 'list', v: right }, steps, traps: traps.filter((t) => t.v && t.v !== right) };
+  } });
+
+  def('ineq-region', { title: 'Points in a region', calc: false, ext: true, make(r) {
+    const two = r.chance(0.4), SY = ['<', LE, '>', GE];
+    let m, c, S, A, P, W, used, g = 0;
+    const fx = (x) => m * x + c;
+    const inB = (x, y) => holds(y, S, fx(x)), inA = (x, y) => !A || holds(A.v === 'x' ? x : y, A.S, A.k);
+    const pt = (x, y) => `(${fmt(x)}, ${fmt(y)})`;
+    const find = (test) => { for (let k = 0; k < 400; k++) { const x = r.int(-3, 4), y = r.int(-6, 9); if (!used.has(pt(x, y)) && test(x, y)) { used.add(pt(x, y)); return [x, y]; } } return null; };
+    const onLine = (x, y) => y === fx(x);
+    do {
+      m = r.intEx(-3, 3, [0]); c = r.int(-4, 5); S = r.pick(SY); A = two ? { v: r.pick(['x', 'y']), S: r.pick(SY), k: r.int(-2, 3) } : null; used = new Set();
+      const wantOn = !strictS(S) && r.chance(0.5);
+      P = find((x, y) => inA(x, y) && inB(x, y) && onLine(x, y) === wantOn);
+      W = two
+        ? [find((x, y) => !inA(x, y) && inB(x, y)), find((x, y) => inA(x, y) && !inB(x, y)), find((x, y) => !(inA(x, y) && inB(x, y)))]
+        : [find((x, y) => (strictS(S) ? onLine(x, y) : !inB(x, y))), find((x, y) => !inB(x, y) && !onLine(x, y)), find((x, y) => !inB(x, y))];
+    } while ((!P || W.some((w) => !w)) && g++ < 50);
+    const line = expr([[m, 'x'], [c, '']]);
+    const pts = [P, ...W];
+    const sub = (x) => { // the line's expression with x put in, worked out with ×
+      const mx = m === 1 ? br(x) : m === -1 ? (x < 0 ? `${MI}(${fmt(x)})` : x === 0 ? '0' : `${MI}${fmt(x)}`) : `${fmt(m)} × ${br(x)}`;
+      return mx + (c > 0 ? ` + ${c}` : c < 0 ? ` ${MI} ${-c}` : '');
+    };
+    const test = ([x, y]) => {
+      const okB = inB(x, y), okA = inA(x, y);
+      let t = `For ${pt(x, y)}, ${line} = ${sub(x)} = ${fmt(fx(x))}, and ${fmt(y)} ${S} ${fmt(fx(x))} is ${okB ? 'true' : 'false'}.`;
+      if (onLine(x, y)) t += ` The point is on the line, and ${S} ${strictS(S) ? 'does not include' : 'includes'} the line itself.`;
+      if (A) { const v = A.v === 'x' ? x : y; t += ` Also ${A.v} = ${fmt(v)}, and ${fmt(v)} ${A.S} ${fmt(A.k)} is ${okA ? 'true' : 'false'}.`; }
+      return t;
+    };
+    const why = ([x, y]) => {
+      if (A && !inA(x, y)) { const v = A.v === 'x' ? x : y; return `Check ${A.v} ${A.S} ${fmt(A.k)}: this point has ${A.v} = ${fmt(v)}, and ${fmt(v)} ${A.S} ${fmt(A.k)} is false.`; }
+      if (onLine(x, y)) return `That point is on the line y = ${line}. With ${S}, the line itself is not included (it is drawn as a broken line).`;
+      return `At x = ${fmt(x)} the line gives ${sub(x)} = ${fmt(fx(x))}, and ${fmt(y)} ${S} ${fmt(fx(x))} is false.`;
+    };
+    const right = pt(...P), opts = r.shuffle(pts.map((p) => pt(...p)));
+    const q = A ? `Which point is in the region where ${A.v} ${A.S} ${fmt(A.k)} and y ${S} ${line}?` : `Which point is in the region y ${S} ${line}?`;
+    const steps = [...opts.map((o) => ({ t: test(pts.find((p) => pt(...p) === o)) })), stp('So the point in the region is ', right, 'text')];
+    const traps = pts.slice(1).map((p) => ({ v: opts.indexOf(pt(...p)), msg: why(p) }));
+    return { p: { two, m, c }, q, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) }, steps, traps };
+  } });
+
+  /* ---------- M01: units of measure ---------- */
+  const dTxt = (v) => decStr(v[0], v[1]); // v = [D, e] is the exact value D × 10^e
+  const UNIT1 = [ // [big unit, small unit, power of ten, big unit for 1 of it, plural words]
+    ['km', 'm', 3, 'km', 'kilometres', 'metres'], ['m', 'cm', 2, 'm', 'metres', 'centimetres'], ['cm', 'mm', 1, 'cm', 'centimetres', 'millimetres'],
+    ['m', 'mm', 3, 'm', 'metres', 'millimetres'], ['kg', 'g', 3, 'kg', 'kilograms', 'grams'], ['litres', 'ml', 3, 'litre', 'litres', 'millilitres']];
+  const UNIT1_CTX = { // [big to small, small to big]: the question with X for the number, and the range of X it suits
+    km: [['A tramping track is X km long. How long is it in metres?', 1, 30], ['A ski run is X m long. How long is it in kilometres?', 200, 9999]],
+    'm-cm': [['A plank of wood is X m long. How long is it in centimetres?', 0.5, 6], ['A climbing rope is X cm long. How long is it in metres?', 50, 999]],
+    'cm-mm': [['A pencil is X cm long. How long is it in millimetres?', 5, 20], ['A screw is X mm long. How long is it in centimetres?', 5, 99]],
+    'm-mm': [['A shelf is X m long. How long is it in millimetres?', 0.3, 3], ['A table is X mm wide. How wide is it in metres?', 500, 3000]],
+    kg: [['A bag of flour has a mass of X kg. How many grams is that?', 0.25, 25], ['A parcel has a mass of X g. What is its mass in kilograms?', 50, 9999]],
+    litres: [['A jug holds X litres. How many millilitres is that?', 0.25, 3], ['A drink bottle holds X ml. How many litres is that?', 100, 2000]],
+  };
+  const ctxQ = (r, ctx, X, plain) => (ctx && ctx[1] <= Number(X) && Number(X) <= ctx[2] && r.chance(0.6) ? ctx[0].replace('X', X) : plain);
+  def('unit-conv', { title: 'Converting units', calc: false, make(r) {
+    const [big, small, p, one, bigW, smallW] = r.pick(UNIT1), f = 10 ** p, mul = r.chance(0.5);
+    let v;
+    if (mul) { const e = p === 1 ? r.pick([0, -1]) : r.pick([0, -1, -2]); v = e === 0 ? [r.int(2, 30), 0] : e === -1 ? [r.intEx(11, 99, [20, 30, 40, 50, 60, 70, 80, 90]), -1] : [r.intEx(1, 99, [10, 20, 30, 40, 50, 60, 70, 80, 90]), -2]; }
+    else v = [p === 3 ? r.int(50, 9999) : p === 2 ? r.int(5, 999) : r.int(3, 99), 0];
+    const res = [v[0], v[1] + (mul ? p : -p)];
+    const key = big === 'm' ? `m-${small}` : big === 'cm' ? 'cm-mm' : big;
+    const X = dTxt(v), from = mul ? big : small, to = mul ? smallW : bigW;
+    const q = ctxQ(r, UNIT1_CTX[key][mul ? 0 : 1], X, `Convert ${X} ${from} to ${to}.`);
+    const steps = [{ t: `1 ${one} = ${f} ${small}.` },
+      { t: mul ? `You are changing to a smaller unit, so you need more of them: multiply by ${f}.` : `You are changing to a bigger unit, so you need fewer of them: divide by ${f}.` },
+      stp(`${X} ${mul ? '×' : '÷'} ${f} = `, dTxt(res))];
+    const wp = p === 3 ? 2 : p === 2 ? 3 : 2, cap = (s) => s[0].toUpperCase() + s.slice(1);
+    const traps = [{ v: dTxt([v[0], v[1] + (mul ? -p : p)]), msg: mul ? `${cap(smallW)} are smaller than ${bigW}, so the number should get bigger. Multiply by ${f}.` : `${cap(bigW)} are bigger than ${smallW}, so the number should get smaller. Divide by ${f}.` },
+      { v: dTxt([v[0], v[1] + (mul ? wp : -wp)]), msg: `Check the conversion: 1 ${one} = ${f} ${small}, not ${10 ** wp}.` }];
+    return { p: { big, small, mul }, q, ans: { type: 'num', v: dTxt(res), unit: mul ? small : big }, steps, traps: uniq(dTxt(res), traps) };
+  } });
+
+  const UNIT2 = [ // area and volume units, and capacity: [big, small, length power, dimensions, big length unit, small length unit]
+    ['cm²', 'mm²', 1, 2, 'cm', 'mm'], ['m²', 'cm²', 2, 2, 'm', 'cm'], ['cm³', 'mm³', 1, 3, 'cm', 'mm'], ['m³', 'cm³', 2, 3, 'm', 'cm'],
+    ['m³', 'litres', 3, 1, '', ''], ['litres', 'cm³', 3, 1, '', '']];
+  const UNIT2_CTX = {
+    'm²': [['A tablecloth has an area of X m². What is its area in cm²?', 0.5, 6], ['A rug has an area of X cm². What is its area in m²?', 5000, 99990]],
+    'cm²': [['A phone screen has an area of X cm². What is its area in mm²?', 30, 99], ['A label has an area of X mm². What is its area in cm²?', 100, 5000]],
+    'm³': [['A box has a volume of X m³. What is its volume in cm³?', 0.01, 0.099], ['A chilly bin has a volume of X cm³. What is its volume in m³?', 10000, 99000]],
+    'm³-l': [['A water tank holds X m³. How many litres is that?', 1, 99], ['A tank holds X litres. What is its volume in m³?', 100, 99999]],
+    'l-cm³': [['A fish tank holds X litres. What is its volume in cm³?', 10, 99], ['A container holds X cm³. How many litres is that?', 100, 99999]],
+  };
+  def('unit-area', { title: 'Converting area and volume units', calc: false, make(r) {
+    const U = r.pick(UNIT2), [big, small, p, n, lb, ls] = U, P = p * n, f = 10 ** P, mul = r.chance(0.5);
+    let v;
+    if (mul) {
+      if (P === 6) v = r.chance(0.5) ? [r.int(1, 9), -2] : [r.intEx(1, 99, [10, 20, 30, 40, 50, 60, 70, 80, 90]), -3];
+      else if (P === 4) v = r.pick([[r.int(1, 9), 0], [r.intEx(1, 99, [10, 20, 30, 40, 50, 60, 70, 80, 90]), -1], [r.intEx(1, 99, [10, 20, 30, 40, 50, 60, 70, 80, 90]), -2]]);
+      else v = r.pick([[r.int(2, 99), 0], [r.intEx(11, 99, [20, 30, 40, 50, 60, 70, 80, 90]), -1], [r.intEx(1, 99, [10, 20, 30, 40, 50, 60, 70, 80, 90]), -2]]);
+    } else if (P === 6) v = [r.int(1, 99), 3];
+    else if (P === 4) v = [r.int(5, 9999), 1];
+    else if (P === 2) v = [r.int(5, 9999), 0];
+    else v = [r.int(50, 99999), 0];
+    const res = [v[0], v[1] + (mul ? P : -P)];
+    const X = dTxt(v), from = mul ? big : small, to = mul ? small : big;
+    const key = n === 1 ? (big === 'm³' ? 'm³-l' : 'l-cm³') : big;
+    const q = ctxQ(r, UNIT2_CTX[key] && UNIT2_CTX[key][mul ? 0 : 1], X, `Convert ${X} ${from} to ${to}.`);
+    const lf = 10 ** p;
+    const first = n === 1 ? (big === 'm³' ? { t: '1 m³ = 1000 litres.' } : { t: '1 litre = 1000 cm³ (and 1 ml = 1 cm³).' })
+      : { t: `1 ${lb} = ${lf} ${ls}, so 1 ${big} = ${Array(n).fill(lf).join(' × ')} = ${f} ${small}.` };
+    const steps = [first, stp(`${X} ${mul ? '×' : '÷'} ${f} = `, dTxt(res))];
+    const traps = [{ v: dTxt([v[0], v[1] + (mul ? -P : P)]), msg: mul ? `You are changing to a smaller unit, so the number should get bigger. Multiply by ${f}.` : `You are changing to a bigger unit, so the number should get smaller. Divide by ${f}.` }];
+    if (n > 1) {
+      for (let k = 1; k < n; k++) traps.push({ v: dTxt([v[0], v[1] + (mul ? p * k : -p * k)]), msg: `For ${n === 2 ? 'area' : 'volume'} the length conversion is used ${n === 2 ? 'twice' : 'three times'}: 1 ${big} = ${f} ${small}, not ${10 ** (p * k)}.` });
+    } else if (big === 'm³') traps.push({ v: dTxt([v[0], v[1] + (mul ? 6 : -6)]), msg: '1 m³ is 1000000 cm³, but a litre is 1000 cm³, so 1 m³ = 1000 litres.' });
+    return { p: { big, small, mul }, q, ans: { type: 'num', v: dTxt(res), unit: to }, steps, traps: uniq(dTxt(res), traps) };
+  } });
+
+  /* ---------- M02 and M03: perimeter and area ---------- */
+  def('area-shape', { title: 'Perimeter and area', calc: false, make(r) {
+    const kind = r.pick(['rect', 'tri', 'tri', 'para', 'trap', 'trap', 'perim']), u = r.pick(['cm', 'cm', 'm', 'mm']), u2 = `${u}²`;
+    let q, res, unit = u2, steps, traps;
+    if (kind === 'rect' && u === 'cm' && r.chance(0.4)) { // mixed units: change the metres to centimetres first
+      const Lm = r.pick([1.2, 1.5, 1.6, 1.8, 2.4, 2.5, 3.2, 3.5, 4.5]), Lc = Math.round(Lm * 100), W = 5 * r.int(4, 19);
+      res = Lc * W; q = `A rectangle is ${fmt(Lm)} m long and ${W} cm wide. Find its area in cm².`;
+      steps = [stp(`The length in centimetres is ${fmt(Lm)} × 100 = `, fmt(Lc)), stp(`Area = length × width = ${Lc} × ${W} = `, fmt(res))];
+      traps = [{ v: fmt(Lc * W / 100), msg: `Change both lengths to the same unit first: ${fmt(Lm)} m is ${Lc} cm.` }, { v: fmt(2 * (Lc + W)), msg: 'That is the perimeter, the distance round the edge. Area is length × width.' }];
+    } else if (kind === 'rect') {
+      const L = r.chance(0.3) ? r.int(3, 15) + 0.5 : r.int(4, 20), W = r.int(2, Math.floor(L) - 1);
+      res = L * W; q = `A rectangle is ${fmt(L)} ${u} long and ${W} ${u} wide. Find its area.`;
+      steps = [stp(`Area = length × width = ${fmt(L)} × ${W} = `, fmt(res))];
+      traps = [{ v: fmt(2 * (L + W)), msg: 'That is the perimeter, the distance round the edge. Area is length × width.' }, { v: fmt(L + W), msg: 'Area is length × width: multiply, do not add.' }];
+    } else if (kind === 'tri') {
+      const b = r.int(4, 20), h = r.int(3, 15), slant = r.chance(0.5), s = h + r.int(1, 4);
+      res = b * h / 2; q = `A triangle has a base of ${b} ${u} and a perpendicular height of ${h} ${u}.${slant ? ` Its sloping side is ${s} ${u} long.` : ''} Find its area.`;
+      steps = [...(slant ? [{ t: `Use the perpendicular height, ${h} ${u}, not the sloping side.` }] : []), stp(`Area = {1/2} × base × height. Base × height is ${b} × ${h} = `, fmt(b * h)), stp(`Halve it, so the area is ${b * h} ÷ 2 = `, fmt(res))];
+      traps = [{ v: fmt(b * h), msg: 'A triangle is half of a rectangle, so halve base × height.' }];
+      if (slant) traps.push({ v: fmt(b * s / 2), msg: `The height must be perpendicular (at right angles) to the base. Use ${h} ${u}, not the sloping side.` });
+    } else if (kind === 'para') {
+      const b = r.int(4, 20), h = r.int(3, 12), s = h + r.int(1, 5);
+      res = b * h; q = `A parallelogram has a base of ${b} ${u} and a perpendicular height of ${h} ${u}. Its sloping sides are ${s} ${u} long. Find its area.`;
+      steps = [{ t: 'Area of a parallelogram = base × perpendicular height. The sloping sides are not used.' }, stp(`Area = ${b} × ${h} = `, fmt(res))];
+      traps = [{ v: fmt(b * s), msg: `Use the perpendicular height, ${h} ${u}, not the sloping side. The height must be at right angles to the base.` }, { v: fmt(b * h / 2), msg: 'Only a triangle is halved. A parallelogram is base × perpendicular height.' }];
+    } else if (kind === 'trap') {
+      const a = r.int(3, 14), c = a + r.int(2, 10), h = r.int(2, 12);
+      res = (a + c) * h / 2; q = `A trapezium has parallel sides of ${a} ${u} and ${c} ${u}. The perpendicular distance between them is ${h} ${u}. Find its area.`;
+      steps = [stp(`The parallel sides add up to ${a} + ${c} = `, fmt(a + c)), stp(`Area = {1/2} × ${a + c} × ${h} = `, fmt(res))];
+      traps = [{ v: fmt((a + c) * h), msg: 'Remember the half: area = half of (the sum of the parallel sides) × height.' }, { v: fmt(c * h), msg: 'Use both parallel sides: add them, halve the total, then multiply by the height.' }];
+    } else {
+      unit = u;
+      if (r.chance(0.5)) {
+        const L = r.int(5, 90), W = r.int(3, L - 1);
+        res = 2 * (L + W); q = `A rectangular ${u === 'm' ? 'paddock' : 'photo frame'} is ${L} ${u} long and ${W} ${u} wide. Find its perimeter.`;
+        steps = [stp(`One length and one width add up to ${L} + ${W} = `, fmt(L + W)), stp(`There are two of each, so the perimeter is 2 × ${L + W} = `, fmt(res))];
+        traps = [{ v: fmt(L * W), msg: 'That is the area. Perimeter is the distance round the edge: add all four sides.' }, { v: fmt(L + W), msg: 'That is only two of the four sides. Add all four.' }];
+      } else {
+        const b = r.int(4, 20), h = r.int(3, 12), s = h + r.int(1, 5);
+        res = 2 * (b + s); q = `A parallelogram has a base of ${b} ${u}, sloping sides of ${s} ${u} and a perpendicular height of ${h} ${u}. Find its perimeter.`;
+        steps = [{ t: 'The perimeter is the distance round the edge, so add the four sides. The height is not a side.' }, stp(`The base and one sloping side add up to ${b} + ${s} = `, fmt(b + s)), stp(`There are two of each, so the perimeter is 2 × ${b + s} = `, fmt(res))];
+        traps = [{ v: fmt(2 * (b + h)), msg: 'The perpendicular height is not one of the sides. Use the sloping sides.' }, { v: fmt(b * h), msg: 'That is the area. Perimeter is the distance round the edge.' }];
+      }
+    }
+    return { p: { kind, u }, q, ans: { type: 'num', v: fmt(res), unit }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  def('area-reverse', { title: 'Finding a length from an area', calc: false, make(r) {
+    const kind = r.pick(['rect', 'tri', 'para', 'trap', 'square', 'perim']), u = r.pick(['cm', 'cm', 'm']), u2 = `${u}²`;
+    let q, res, unit = u, steps, traps = [], g = 0;
+    if (kind === 'rect') {
+      const L = r.int(4, 20), W = r.int(2, L - 1), A = L * W; res = W;
+      q = `A rectangle has an area of ${A} ${u2} and a length of ${L} ${u}. Find its width.`;
+      steps = [{ t: 'Area = length × width, so width = area ÷ length.' }, stp(`Width = ${A} ÷ ${L} = `, fmt(W))];
+      traps = [{ v: fmt(A - L), msg: 'Area is length × width, so undo the multiplication: divide, do not subtract.' }];
+    } else if (kind === 'tri') {
+      let b, h; do { b = r.int(3, 20); h = r.int(2, 16); } while ((b * h) % 2 && g++ < 50);
+      const A = b * h / 2; res = h;
+      q = `A triangle has an area of ${A} ${u2} and a base of ${b} ${u}. Find its perpendicular height.`;
+      steps = [{ t: `Area = {1/2} × base × height, so ${A} = {1/2} × ${b} × height.` }, stp(`Double both sides: base × height = 2 × ${A} = `, fmt(2 * A)), stp(`Height = ${2 * A} ÷ ${b} = `, fmt(h))];
+      traps = [{ v: fmt(A / b), msg: 'Remember the triangle is half of base × height: double the area first, then divide by the base.' }];
+    } else if (kind === 'para') {
+      const b = r.int(3, 20), h = r.int(2, 15), A = b * h; res = h;
+      q = `A parallelogram has an area of ${A} ${u2} and a base of ${b} ${u}. Find its perpendicular height.`;
+      steps = [{ t: 'Area = base × height, so height = area ÷ base.' }, stp(`Height = ${A} ÷ ${b} = `, fmt(h))];
+      traps = [{ v: fmt(2 * A / b), msg: 'Only a triangle needs the area doubled. For a parallelogram, height = area ÷ base.' }];
+    } else if (kind === 'trap') {
+      let a, c, h; do { a = r.int(2, 14); c = a + r.int(2, 10); h = r.int(2, 12); } while (((a + c) * h) % 2 && g++ < 50);
+      const A = (a + c) * h / 2; res = h;
+      q = `A trapezium has parallel sides of ${a} ${u} and ${c} ${u}, and an area of ${A} ${u2}. Find the perpendicular distance between the parallel sides.`;
+      steps = [{ t: `Area = {1/2} × (${a} + ${c}) × height.` }, stp(`{1/2} × (${a} + ${c}) = `, fmt((a + c) / 2)), stp(`Height = ${A} ÷ ${fmt((a + c) / 2)} = `, fmt(h))];
+      traps = [{ v: fmt(A / (a + c)), msg: 'Remember the half: divide the area by half of the sum of the parallel sides.' }];
+    } else if (kind === 'square') {
+      const s = r.int(3, 15), A = s * s; res = 4 * s;
+      q = `A square has an area of ${A} ${u2}. Find its perimeter.`;
+      steps = [stp(`Each side is √${A} = `, fmt(s)), stp(`Perimeter = 4 × ${s} = `, fmt(res))];
+      traps = [{ v: fmt(s), msg: 'That is the length of one side. The perimeter is all four sides added together.' }, { v: fmt(A / 4), msg: 'The area is side × side, so a side is the square root of the area, not a quarter of it.' }];
+    } else {
+      const L = r.int(5, 20), W = r.int(2, L - 1), P = 2 * (L + W); res = L * W; unit = u2;
+      q = `A rectangle has a perimeter of ${P} ${u} and a length of ${L} ${u}. Find its area.`;
+      steps = [stp(`Length + width = ${P} ÷ 2 = `, fmt(L + W)), stp(`Width = ${L + W} ${MI} ${L} = `, fmt(W)), stp(`Area = ${L} × ${W} = `, fmt(res))];
+      traps = [{ v: fmt(W), msg: 'That is the width. The question asks for the area: length × width.' }, { v: fmt(L * (P - L)), msg: 'The perimeter includes both lengths and both widths, so the width is (perimeter − 2 × length) ÷ 2.' }];
+    }
+    return { p: { kind, u }, q, ans: { type: 'num', v: fmt(res), unit }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  const aAn = (n) => (/^(8|1[18](?![0-9]))/.test(fmt(n)) ? 'an' : 'a'); // an 8 m, an 11 m, an 18 m
+  const rectW = (x, y) => (x === y ? 'square' : 'rectangle');
+  def('area-compound', { title: 'Compound shapes', calc: false, make(r) {
+    const kind = r.pick(['Larea', 'Ljoin', 'Lperim', 'house', 'path', 'hole']);
+    let q, res, unit = 'm²', steps, traps = [];
+    if (kind === 'Larea' || kind === 'Lperim') {
+      const A = r.int(6, 20), B = r.int(5, 16), c = r.int(2, A - 3), d = r.int(2, B - 3);
+      const what = r.pick(['deck', 'garden', 'lawn', 'room']);
+      q = `An L-shaped ${what} is ${aAn(A)} ${A} m by ${B} m ${rectW(A, B)} with ${aAn(c)} ${c} m by ${d} m ${rectW(c, d)} cut out of one corner. Find the ${kind === 'Larea' ? 'area' : 'perimeter'} of the ${what}.`;
+      if (kind === 'Larea') {
+        res = A * B - c * d;
+        steps = [stp(`The whole ${rectW(A, B)} is ${A} × ${B} = `, fmt(A * B)), stp(`The cut-out corner is ${c} × ${d} = `, fmt(c * d)), stp(`So the area is ${A * B} ${MI} ${c * d} = `, fmt(res))];
+        traps = [{ v: fmt(A * B), msg: 'Take away the corner that has been cut out.' }, { v: fmt(A * B + c * d), msg: 'The corner is cut out, so subtract its area instead of adding it.' }];
+      } else {
+        unit = 'm'; res = 2 * (A + B);
+        steps = [{ t: `Go round the edge. The six sides are ${A}, ${B - d}, ${c}, ${d}, ${A - c} and ${B} m (the two outside sides next to the cut are ${B} ${MI} ${d} and ${A} ${MI} ${c} long).` },
+          stp(`Perimeter = ${A} + ${B - d} + ${c} + ${d} + ${A - c} + ${B} = `, fmt(res)),
+          { t: `That is the same as the whole rectangle's perimeter, because the two new edges of the cut are as long as the two pieces of edge that were cut away.` }];
+        traps = [{ v: fmt(2 * (A + B) - c - d), msg: 'You left out the two edges of the cut. Count every side as you go round.' }, { v: fmt(2 * (A + B) - 2 * (c + d)), msg: 'Cutting out the corner removes some edge but adds new edges of the same lengths. Go round all six sides.' }, { v: fmt(A * B - c * d), msg: 'That is the area. The perimeter is the distance round the edge.' }];
+      }
+    } else if (kind === 'Ljoin') {
+      const a = r.int(6, 15), b = r.int(2, 5), c = r.int(2, 6), d = r.int(3, 9);
+      res = a * b + c * d;
+      q = `A patio is made of two rectangles joined together: one is ${a} m by ${b} m and the other is ${c} m by ${d} m. Find the total area of the patio.`;
+      steps = [stp(`The first rectangle is ${a} × ${b} = `, fmt(a * b)), stp(`The second rectangle is ${c} × ${d} = `, fmt(c * d)), stp(`Total area = ${a * b} + ${c * d} = `, fmt(res))];
+      traps = [{ v: fmt((a + c) * (b + d)), msg: 'Find the area of each rectangle on its own, then add the two areas.' }];
+    } else if (kind === 'house') {
+      let w, h1, h2, g = 0; do { w = r.int(3, 10); h1 = r.int(2, 4); h2 = r.int(1, 4); } while ((w * h2) % 2 && g++ < 50);
+      res = w * h1 + w * h2 / 2;
+      q = `The end wall of a hut is a rectangle ${w} m wide and ${h1} m high, with a triangle on top. The triangle's base is the full ${w} m and its perpendicular height is ${h2} m. Find the area of the end wall.`;
+      steps = [stp(`The rectangle is ${w} × ${h1} = `, fmt(w * h1)), stp(`The triangle is {1/2} × ${w} × ${h2} = `, fmt(w * h2 / 2)), stp(`Total = ${w * h1} + ${fmt(w * h2 / 2)} = `, fmt(res))];
+      traps = [{ v: fmt(w * (h1 + h2)), msg: 'The top is a triangle, so its area is half of base × height.' }];
+    } else if (kind === 'path') {
+      const L = r.int(6, 20), W = r.int(4, L - 1), p = r.int(1, 3);
+      res = (L + 2 * p) * (W + 2 * p) - L * W;
+      q = `A rectangular lawn ${L} m by ${W} m has a path ${p} m wide all the way round the outside of it. Find the area of the path.`;
+      steps = [stp(`The lawn and path together are ${L + 2 * p} × ${W + 2 * p} = `, fmt((L + 2 * p) * (W + 2 * p))), stp(`The lawn on its own is ${L} × ${W} = `, fmt(L * W)), stp(`So the path is ${(L + 2 * p) * (W + 2 * p)} ${MI} ${L * W} = `, fmt(res))];
+      traps = [{ v: fmt((L + p) * (W + p) - L * W), msg: `The path is on both sides, so the outside rectangle is ${2 * p} m longer and ${2 * p} m wider than the lawn.` },
+        { v: fmt(2 * p * (L + W)), msg: 'Four strips along the sides miss the four corner squares. Work out the big rectangle minus the lawn.' }];
+    } else {
+      unit = 'cm²';
+      const A = r.int(15, 40), B = r.int(10, A - 2), tri = r.chance(0.4);
+      let c, d, g = 0; do { c = r.int(3, Math.floor(A / 2)); d = r.int(2, Math.floor(B / 2)); } while (tri && (c * d) % 2 && g++ < 50);
+      const hole = tri ? c * d / 2 : c * d; res = A * B - hole;
+      q = tri ? `A rectangular piece of card ${A} cm by ${B} cm has a triangular hole cut out of it. The triangle has a base of ${c} cm and a perpendicular height of ${d} cm. Find the area of card that is left.`
+        : `A rectangular piece of card ${A} cm by ${B} cm has a rectangular hole ${c} cm by ${d} cm cut out of it. Find the area of card that is left.`;
+      steps = [stp(`The whole card is ${A} × ${B} = `, fmt(A * B)), stp(tri ? `The hole is {1/2} × ${c} × ${d} = ` : `The hole is ${c} × ${d} = `, fmt(hole)), stp(`So the card left is ${A * B} ${MI} ${fmt(hole)} = `, fmt(res))];
+      traps = [{ v: fmt(A * B), msg: 'Take away the area of the hole.' }];
+      if (tri) traps.push({ v: fmt(A * B - c * d), msg: 'The hole is a triangle, so its area is half of base × height.' });
+    }
+    return { p: { kind }, q, ans: { type: 'num', v: fmt(res), unit }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  /* ---------- D01 to D05: statistics ---------- */
+  const TWOWAY = [ // what the table shows, row and column names, and the question about one cell
+    { what: 'how the students in two year groups travel to school', rows: ['Year 9', 'Year 10'], cols: ['Walk', 'Cycle', 'Car'],
+      ask: (rw, c) => `How many ${rw} students ${{ Walk: 'walk', Cycle: 'cycle', Car: 'come by car' }[c]}?` },
+    { what: 'the members of a snow sports club', rows: ['Adults', 'Juniors'], cols: ['Ski', 'Snowboard'],
+      ask: (rw, c) => `How many ${rw.toLowerCase()} ${c === 'Ski' ? 'ski' : 'snowboard'}?` },
+    { what: 'the fruit a market stall sold over one weekend', rows: ['Saturday', 'Sunday'], cols: ['Apples', 'Pears'],
+      ask: (rw, c) => `How many ${c.toLowerCase()} were sold on ${rw}?` },
+    { what: 'the meals a café served on Saturday', rows: ['Lunch', 'Dinner'], cols: ['Fish', 'Lamb', 'Pasta'], // short headings, so the table fits a phone
+      ask: (rw, c) => `How many ${c.toLowerCase()} meals were served at ${rw.toLowerCase()}?` },
+    { what: 'the activities chosen by the students on a school camp', rows: ['Year 9', 'Year 10'], cols: ['Kayaking', 'Climbing'],
+      ask: (rw, c) => `How many ${rw} students chose ${c.toLowerCase()}?` },
+  ];
+  def('two-way', { title: 'Two-way tables', calc: false, make(r) {
+    const T = r.pick(TWOWAY), R = T.rows.length, C = r.chance(0.5) ? T.cols.length : 2, cols = T.cols.slice(0, C);
+    const G = []; // G[i][j]: data cells, with the totals in row R and column C
+    for (let i = 0; i < R; i++) { G.push([]); for (let j = 0; j < C; j++) G[i].push(r.int(3, 40)); }
+    for (let i = 0; i < R; i++) G[i].push(G[i].reduce((s, x) => s + x, 0));
+    G.push([]); for (let j = 0; j <= C; j++) G[R].push(G.slice(0, R).reduce((s, row) => s + row[j], 0));
+    const lines = []; // every row and column of the table, with its total last
+    for (let i = 0; i <= R; i++) lines.push({ name: i < R ? `${T.rows[i]} row` : 'Total row', cells: [...Array(C + 1).keys()].map((j) => [i, j]) });
+    for (let j = 0; j <= C; j++) lines.push({ name: j < C ? `${cols[j]} column` : 'Total column', cells: [...Array(R + 1).keys()].map((i) => [i, j]) });
+    const key = (c) => c.join(','), all = [];
+    for (let i = 0; i <= R; i++) for (let j = 0; j <= C; j++) all.push([i, j]);
+    let ti, tj, known, plan, g = 0;
+    do { // hide cells until the asked-for one needs two or three steps to find, and every hidden cell can be found
+      ti = r.int(0, R - 1); tj = r.int(0, C - 1);
+      known = new Set(r.shuffle(all.filter((c) => !(c[0] === ti && c[1] === tj))).slice(0, R * C + r.int(0, 1)).map(key));
+      const k = new Set(known), how = {};
+      for (let progress = true; progress;) { // run to the end: the whole table must be completable, as in the exam
+        progress = false;
+        for (const L of lines) {
+          const miss = L.cells.filter((c) => !k.has(key(c)));
+          if (miss.length === 1) { how[key(miss[0])] = { L, cell: miss[0] }; k.add(key(miss[0])); progress = true; }
+        }
+      }
+      plan = null;
+      if (k.size === all.length) { // only the steps the answer needs, in an order that works
+        const need = [], seen = new Set();
+        const visit = (c) => { const h = how[key(c)]; if (!h || seen.has(key(c))) return; seen.add(key(c)); h.L.cells.forEach((d) => { if (key(d) !== key(c)) visit(d); }); need.push(h); };
+        visit([ti, tj]); plan = need;
+      }
+    } while ((!plan || plan.length < 2 || plan.length > 3) && g++ < 300);
+    const v = (c) => G[c[0]][c[1]];
+    const steps = plan.map(({ L, cell }) => {
+      const others = L.cells.filter((d) => key(d) !== key(cell)), last = L.cells[L.cells.length - 1];
+      const s = key(cell) === key(last) ? stp(`The ${L.name} total is ${others.map((d) => v(d)).join(' + ')} = `, fmt(v(cell)))
+        : stp(`The ${L.name} adds up to ${v(last)}, so the missing number is ${[last, ...others.filter((d) => key(d) !== key(last))].map((d) => v(d)).join(` ${MI} `)} = `, fmt(v(cell)));
+      return s;
+    });
+    const cellTxt = (i, j) => (known.has(`${i},${j}`) ? String(G[i][j]) : '?');
+    const head = [' ', ...cols, 'Total'].join('|'), body = G.map((row, i) => [i < R ? T.rows[i] : 'Total', ...row.map((x, j) => cellTxt(i, j))].join('|')).join(';');
+    const q = `The two-way table shows ${T.what}. Some of the numbers are missing. {tb:${head};${body}} ${T.ask(T.rows[ti], cols[tj])}`;
+    const traps = [];
+    for (let i = 0; i < R; i++) for (let j = 0; j < C; j++) if (i !== ti || j !== tj) traps.push({ v: fmt(G[i][j]), msg: `That is the number for ${T.rows[i]} and ${cols[j]}. The question asks about ${T.rows[ti]} and ${cols[tj]}.` });
+    return { p: { R, C }, q, ans: { type: 'num', v: fmt(G[ti][tj]) }, steps, traps: uniq(fmt(G[ti][tj]), traps) };
+  } });
+
+  const DATA_TYPES = { c: 'Categorical', d: 'Discrete', n: 'Continuous' };
+  const DATA_ITEMS = [
+    ['the colour of each car in a car park', 'c'], ['the favourite fruit of each student in a class', 'c'], ['the type of each tree in a park', 'c'],
+    ['the brand of each phone in a classroom', 'c'], ['the sport each student plays', 'c'], ['the country each visitor to Queenstown comes from', 'c'],
+    ['the eye colour of each student', 'c'], ['the month each student was born in', 'c'], ['the way each student travels to school', 'c'], ['the ice cream flavour each person chooses', 'c'],
+    ['the number of goals scored in each netball game', 'd'], ['the number of people living in each house', 'd'], ['the number of texts each student sends in a day', 'd'],
+    ['the number of pages in each book', 'd'], ['the number of cars passing the school each hour', 'd'], ['the number of pets each student has', 'd'],
+    ['the number of brothers and sisters each student has', 'd'], ['the number of correct answers each student gets in a quiz', 'd'], ['the number of tickets sold each day', 'd'], ['the number of chairs in each classroom', 'd'],
+    ['the height of each student', 'n'], ['the time each runner takes to run 100 m', 'n'], ['the mass of each apple in a bag', 'n'], ['the temperature at noon each day', 'n'],
+    ['the length of each fish caught', 'n'], ['the amount of rain that falls each day', 'n'], ['the volume of water in each bottle', 'n'], ['the distance each student lives from school', 'n'],
+    ['the time each student spends on homework each night', 'n'], ['the speed of each car passing the school', 'n']];
+  const TYPE_WHY = {
+    c: 'It is described in words (a category), not counted or measured.',
+    d: 'It is counted, so it can only take separate values: you cannot have 2.5 of them.',
+    n: 'It is measured, so it can take any value in a range, such as 1.62 or 1.625.' };
+  const TYPE_MSG = { // [the right type][the option picked]
+    c: { d: 'It is not a number at all: it is a category, described in words.', n: 'It is not a number at all: it is a category, described in words.' },
+    d: { c: 'It is a number (a count), so it is numerical, not categorical.', n: 'It is counted, not measured, so it cannot take in-between values like 2.5.' },
+    n: { c: 'It is a number (a measurement), so it is numerical, not categorical.', d: 'It is measured, not counted, so it can take any value, such as 1.62 or 1.625.' } };
+  def('data-type', { title: 'Types of data', calc: false, make(r) {
+    const [item, t] = r.pick(DATA_ITEMS), right = DATA_TYPES[t], opts = r.shuffle(Object.values(DATA_TYPES));
+    const traps = Object.keys(DATA_TYPES).filter((k) => k !== t).map((k) => ({ v: opts.indexOf(DATA_TYPES[k]), msg: TYPE_MSG[t][k] }));
+    return { p: { item }, q: `What type of data is ${item}?`, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) },
+      steps: [{ t: TYPE_WHY[t] }, stp('So the data is ', right, 'text')], traps };
+  } });
+
+  const AVG_CTX = [ // [question start, unit, lowest, highest]
+    ['The numbers of goals a netball team scored in its last N games were', '', 8, 40], ['The numbers of people on N guided walks were', '', 4, 16],
+    ['The times, in minutes, that N students took to walk to school were', '', 5, 30], ['The lowest temperatures, in °C, in Queenstown on N winter nights were', '', -6, 5],
+    ['The marks out of 20 that N students scored in a quiz were', '', 6, 20], ['The numbers of chairlift rides that N skiers took in one day were', '', 3, 18]];
+  const median = (xs) => { const s = [...xs].sort((a, b) => a - b), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+  const sumTxt = (xs) => xs.map((x, i) => (i ? br(x) : fmt(x))).join(' + ');
+  const modeOf = (xs) => { const c = {}; xs.forEach((x) => { c[x] = (c[x] || 0) + 1; }); const top = Math.max(...Object.values(c)), ms = Object.keys(c).filter((k) => c[k] === top).map(Number); return ms.length === 1 && top > 1 ? [ms[0], top] : null; };
+  def('avg-list', { title: 'Mean, median, mode and range', calc: false, make(r) {
+    const kind = r.pick(['mean', 'mean', 'median', 'median', 'mode', 'range']), [start, , lo, hi] = r.pick(AVG_CTX);
+    let xs, n, g = 0;
+    do { n = r.int(6, 11); xs = []; for (let k = 0; k < n; k++) xs.push(r.int(lo, hi)); }
+    while (((kind === 'mean' && (xs.reduce((s, x) => s + x, 0) * 100) % n !== 0) || (kind === 'mode' && !modeOf(xs))) && g++ < 400);
+    const sorted = [...xs].sort((a, b) => a - b), S = xs.reduce((s, x) => s + x, 0), med = median(xs);
+    const q = `${start.replace('N', n)} ${xs.map(fmt).join(', ')}. Find the ${kind}.`;
+    let res, steps, traps = [];
+    if (kind === 'mean') {
+      res = S / n;
+      steps = [stp(`Add them up: the total is ${sumTxt(xs)} = `, fmt(S)), stp(`There are ${n} values, so the mean is ${fmt(S)} ÷ ${n} = `, fmt(res))];
+      traps = [{ v: fmt(S), msg: 'That is the total. Divide it by how many values there are.' }, { v: fmt(med), msg: 'That is the median (the middle value). The mean is the total divided by how many values there are.' }]
+        .filter((t) => Math.abs(Number(String(t.v).replace(MI, '-')) - res) >= 0.1); // one this close could be her rounding of the right answer, so it would misread her
+    } else if (kind === 'median') {
+      res = med;
+      steps = [{ t: `In order: ${sorted.map(fmt).join(', ')}.` }];
+      if (n % 2) steps.push(stp(`There are ${n} values, so the median is value number (${n} + 1) ÷ 2 = `, fmt((n + 1) / 2)), stp('Counting along the ordered list, the median is ', fmt(res)));
+      else steps.push({ t: `There are ${n} values, so the median is halfway between value number ${n / 2} and value number ${n / 2 + 1}.` }, stp(`They are ${fmt(sorted[n / 2 - 1])} and ${fmt(sorted[n / 2])}, so the median is (${fmt(sorted[n / 2 - 1])} + ${br(sorted[n / 2])}) ÷ 2 = `, fmt(res)));
+      const mid = n % 2 ? xs[(n - 1) / 2] : (xs[n / 2 - 1] + xs[n / 2]) / 2;
+      traps = [{ v: fmt(mid), msg: 'Put the values in order first, then find the middle one.' }, { v: fmt((n + 1) / 2), msg: 'That is the position of the median in the ordered list, not its value.' }];
+    } else if (kind === 'mode') {
+      const [m, cnt] = modeOf(xs); res = m;
+      steps = [{ t: `In order: ${sorted.map(fmt).join(', ')}.` }, stp('The value that appears most often is ', fmt(m), '', { a: ` (${cnt} times).` })];
+      traps = [{ v: fmt(cnt), msg: `${fmt(m)} appears ${cnt} times. The mode is the value itself, ${fmt(m)}, not how many times it appears.` }, { v: fmt(med), msg: 'That is the median. The mode is the value that appears most often.' }];
+    } else {
+      const mx = sorted[n - 1], mn = sorted[0]; res = mx - mn;
+      steps = [{ t: `The largest value is ${fmt(mx)} and the smallest is ${fmt(mn)}.` }, stp(`Range = largest ${MI} smallest = ${fmt(mx)} ${MI} ${br(mn)} = `, fmt(res))];
+      traps = [{ v: fmt(mx), msg: 'The range is the largest value minus the smallest.' }];
+      if (mn < 0) traps.push({ v: fmt(mx + mn), msg: `Subtracting a negative number adds it: ${fmt(mx)} ${MI} (${fmt(mn)}) = ${fmt(mx)} + ${fmt(-mn)}.` });
+    }
+    return { p: { kind, n }, q, ans: { type: 'num', v: fmt(res), ...(kind === 'mean' ? { allDigits: true } : {}) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  def('mean-missing', { title: 'Working backwards from a mean', calc: false, make(r) {
+    const kind = r.pick(['one', 'one', 'new']);
+    let q, res, steps, traps = [], unit, g = 0;
+    if (kind === 'one') {
+      let n, m, xs, x; do { n = r.int(4, 7); m = r.int(5, 30); xs = []; for (let k = 0; k < n - 1; k++) xs.push(r.int(Math.max(1, m - 10), m + 10)); x = m * n - xs.reduce((s, y) => s + y, 0); } while ((x < 1 || x > m + 25) && g++ < 300);
+      const who = r.pick(NAMES), S = m * n - x; res = x;
+      q = `${who} played ${n} rounds of a game. The mean score was ${m}. The scores for the first ${n - 1} rounds were ${xs.join(', ')}. What was the score in the last round?`;
+      steps = [stp(`The total of all ${n} scores is ${m} × ${n} = `, fmt(m * n)), stp(`The first ${n - 1} scores add up to ${xs.join(' + ')} = `, fmt(S)), stp(`So the last score is ${m * n} ${MI} ${S} = `, fmt(x))];
+      traps = [{ v: fmt(m), msg: 'That is the mean of all the scores. Work out the total first: mean × number of rounds.' }, { v: fmt(m * (n - 1) - S), msg: `There are ${n} rounds, so the total is ${m} × ${n}.` }].filter((t) => Number(t.v) > 0); // nobody gives a score of 0 or less
+    } else {
+      let n, m1, m2, x; do { n = r.int(3, 9); m1 = r.int(2, 12) + r.pick([0, 0.5]); m2 = m1 + r.pick([-1, -0.5, 0.5, 1, 1.5, 2]); x = (n + 1) * m2 - n * m1; } while ((x <= 0 || x > 40 || m2 <= 0) && g++ < 300);
+      unit = 'kg'; res = x;
+      q = `The mean mass of ${n} parcels is ${fmt(m1)} kg. One more parcel is added, and the mean mass of all ${n + 1} parcels is now ${fmt(m2)} kg. Find the mass of the extra parcel.`;
+      steps = [stp(`The total for the first ${n} parcels is ${fmt(m1)} × ${n} = `, fmt(n * m1)), stp(`The total for all ${n + 1} parcels is ${fmt(m2)} × ${n + 1} = `, fmt((n + 1) * m2)), stp(`So the extra parcel is ${fmt((n + 1) * m2)} ${MI} ${fmt(n * m1)} = `, fmt(x))];
+      traps = [{ v: fmt(m2), msg: 'That is the new mean. Work out both totals, then find the difference.' }, { v: fmt(n * (m2 - m1)), msg: `The new total is for ${n + 1} parcels, so it is ${fmt(m2)} × ${n + 1}.` }].filter((t) => Number(t.v) > 0); // nor a mass of 0 or less
+    }
+    return { p: { kind }, q, ans: { type: 'num', v: fmt(res), ...(unit ? { unit } : {}) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  def('avg-iqr', { title: 'Quartiles and interquartile range', calc: false, ext: true, make(r) {
+    const kind = r.pick(['lower quartile', 'upper quartile', 'interquartile range', 'interquartile range']), n = r.pick([7, 11, 11, 15]), [start, , lo, hi] = r.pick(AVG_CTX);
+    const xs = []; for (let k = 0; k < n; k++) xs.push(r.int(lo, hi));
+    const s = [...xs].sort((a, b) => a - b), p1 = (n + 1) / 4, p3 = 3 * (n + 1) / 4, Q1 = s[p1 - 1], Q3 = s[p3 - 1];
+    const ordered = n > 7;
+    const q = `${start.replace('N', n)} ${(ordered ? s : xs).map(fmt).join(', ')}${ordered ? ' (in order)' : ''}. Find the ${kind}.`;
+    const steps = [...(ordered ? [] : [{ t: `In order: ${s.map(fmt).join(', ')}.` }]),
+      stp(`The lower quartile is value number (${n} + 1) ÷ 4 = `, fmt(p1)), stp('so the lower quartile is ', fmt(Q1))];
+    let res;
+    if (kind === 'lower quartile') res = Q1;
+    else {
+      steps.push(stp(`The upper quartile is value number 3 × (${n} + 1) ÷ 4 = `, fmt(p3)), stp('so the upper quartile is ', fmt(Q3)));
+      if (kind === 'upper quartile') { res = Q3; steps.splice(ordered ? 0 : 1, 2); } else { res = Q3 - Q1; steps.push(stp(`Interquartile range = ${fmt(Q3)} ${MI} ${br(Q1)} = `, fmt(res))); }
+    }
+    const traps = kind === 'interquartile range' ? [{ v: fmt(s[n - 1] - s[0]), msg: 'That is the range (largest minus smallest). The interquartile range is upper quartile minus lower quartile.' }, { v: fmt(Q3 - s[(n - 1) / 2]), msg: 'Subtract the lower quartile from the upper quartile, not the median.' }]
+      : [{ v: fmt(kind === 'lower quartile' ? p1 : p3), msg: 'That is the position in the ordered list, not the value there.' }, { v: fmt(kind === 'lower quartile' ? Q3 : Q1), msg: `That is the ${kind === 'lower quartile' ? 'upper' : 'lower'} quartile.` }];
+    return { p: { kind, n }, q, ans: { type: 'num', v: fmt(res) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  const FREQ_CTX = [ // [what the table shows, column heading, smallest value]
+    ['the number of goals a football team scored in each of its N games', 'Goals', 0], ['the number of people in each of N cars at a checkpoint', 'People', 1],
+    ['the shoe sizes of N students', 'Shoe size', 5], ['the number of pets owned by each of N students', 'Pets', 0], ['the scores when a dice was rolled N times', 'Score', 1]];
+  def('freq-avg', { title: 'Averages from a frequency table', calc: true, make(r) {
+    const kind = r.pick(['mean', 'mean', 'mean', 'median', 'mode', 'range']), [what, head, x0] = r.pick(FREQ_CTX);
+    const k = head === 'Score' ? 6 : r.int(4, 6), xs = [...Array(k).keys()].map((i) => x0 + i);
+    let N, fs, g = 0;
+    do { N = r.pick([10, 20, 20, 25, 40, 50]); const cuts = [...Array(k - 1)].map(() => r.int(1, N - 1)).sort((a, b) => a - b); fs = [...cuts, N].map((c, i) => c - (i ? cuts[i - 1] : 0)); }
+    while ((fs.some((f) => f < 1) || (kind === 'mode' && fs.filter((f) => f === Math.max(...fs)).length > 1)) && g++ < 400);
+    const Sfx = xs.reduce((s, x, i) => s + x * fs[i], 0), data = []; xs.forEach((x, i) => { for (let j = 0; j < fs[i]; j++) data.push(x); });
+    const q = `The frequency table shows ${what.replace('N', N)}. {tb:${head}|${xs.join('|')};Frequency|${fs.join('|')}} Find the ${kind}.`;
+    let res, steps, traps = [];
+    if (kind === 'mean') {
+      res = Sfx / N;
+      steps = [stp(`Multiply each value by its frequency and add, which gives ${xs.map((x, i) => `${x} × ${fs[i]}`).join(' + ')} = `, fmt(Sfx)), stp(`The total frequency is ${fs.join(' + ')} = `, fmt(N)), stp(`Mean = ${Sfx} ÷ ${N} = `, fmt(res))];
+      // Sfx ÷ k can recur (k = 6), and she would type it rounded, so the trap matches the usual roundings
+      const byCols = (Sfx * 1000) % k === 0 ? [Sfx / k] : [...new Set([Number((Sfx / k).toPrecision(3)), Math.round(Sfx / k * 100) / 100, Math.round(Sfx / k * 10) / 10])];
+      traps = [...byCols.map((v) => ({ v: fmt(v), msg: `Divide by the total frequency (${N}), not by the number of columns (${k}).` })), { v: fmt(xs.reduce((s, x) => s + x, 0) / k), msg: 'That is the mean of the values in the top row. Each value counts as many times as its frequency.' }, { v: fmt(Sfx), msg: 'That is the total. Divide it by the total frequency.' }]
+        .filter((t) => Math.abs(Number(String(t.v).replace(MI, '-')) - res) >= 0.1); // one this close could be her rounding of the right answer (2.0 for 1.975), so it would misread her
+    } else if (kind === 'median') {
+      res = median(data); const cum = []; fs.forEach((f, i) => cum.push((cum[i - 1] || 0) + f));
+      steps = [{ t: `Running totals of the frequencies: ${cum.join(', ')}.` }];
+      if (N % 2) steps.push(stp(`There are ${N} values, so the median is value number (${N} + 1) ÷ 2 = `, fmt((N + 1) / 2)), stp('The running totals show that value is ', fmt(res)));
+      else steps.push({ t: `There are ${N} values, so the median is halfway between value number ${N / 2} and value number ${N / 2 + 1}.` }, stp(`The running totals show they are ${data[N / 2 - 1]} and ${data[N / 2]}, so the median is `, fmt(res)));
+      traps = [{ v: fmt(median(xs)), msg: 'That is the middle of the top row. Find the middle of all the values, using the frequencies.' }, { v: fmt(N % 2 ? (N + 1) / 2 : N / 2), msg: 'That is the position of the median, not its value. Use the running totals to find which value is there.' }];
+    } else if (kind === 'mode') {
+      const top = Math.max(...fs); res = xs[fs.indexOf(top)];
+      steps = [stp('The highest frequency is ', fmt(top)), stp('so the mode is the value with that frequency, ', fmt(res))];
+      traps = [{ v: fmt(top), msg: `${top} is the highest frequency. The mode is the value that has it, ${res}.` }];
+    } else {
+      res = xs[k - 1] - xs[0];
+      steps = [stp(`Range = largest value ${MI} smallest value = ${xs[k - 1]} ${MI} ${xs[0]} = `, fmt(res))];
+      traps = [{ v: fmt(Math.max(...fs) - Math.min(...fs)), msg: 'The range is worked out from the values in the top row, not the frequencies.' }];
+    }
+    return { p: { kind, N }, q, ans: { type: 'num', v: fmt(res), ...(kind === 'mean' ? { allDigits: true } : {}) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  const PIE_CTX = [['students', 'their favourite sport', 'netball'], ['visitors to Queenstown', 'their main activity', 'jet boating'], ['people', 'how they get to work', 'cycling'], ['students', 'their favourite subject', 'maths']];
+  def('pie-angle', { title: 'Pie charts', calc: false, make(r) {
+    const kind = r.pick(['angle', 'angle', 'reverse', 'missing']), [who, what, cat] = r.pick(PIE_CTX);
+    let q, res, steps, traps = [], unit = '°';
+    if (kind === 'missing') {
+      let as, g = 0; const k = r.int(3, 4);
+      do { as = [...Array(k)].map(() => 5 * r.int(6, 30)); } while ((360 - as.reduce((s, a) => s + a, 0) < 20) && g++ < 200);
+      res = 360 - as.reduce((s, a) => s + a, 0);
+      q = `A pie chart has ${k + 1} sectors. ${k === 3 ? 'Three' : 'Four'} of them have angles of ${as.slice(0, -1).map((a) => `${a}°`).join(', ')} and ${as[k - 1]}°. Find the angle of the last sector.`;
+      steps = [stp(`The angles round the centre add up to 360°, so the last angle is 360 ${MI} ${as.join(` ${MI} `)} = `, fmt(res))];
+      traps = [{ v: fmt(as.reduce((s, a) => s + a, 0)), msg: 'That is the total of the angles you were given. Take it away from 360°.' }];
+      if (res > 180) traps.push({ v: fmt(res - 180), msg: 'The angles round the centre of a circle add up to 360°, not 180°.' });
+    } else {
+      const N = r.pick([12, 18, 20, 24, 30, 36, 40, 45, 60, 72, 90, 120, 180]), per = 360 / N, c = r.int(1, N - 1), A = c * per;
+      if (kind === 'angle') {
+        res = A;
+        q = `In a survey, ${N} ${who} were asked ${what}. ${c} chose ${cat}. What angle should the ${cat} sector have in a pie chart?`;
+        steps = [stp(`The whole circle is 360°, shared between ${N} ${who}, so each one gets 360 ÷ ${N} = `, fmt(per), '', { a: '°.' }), stp(`${c} ${who} get ${c} × ${fmt(per)} = `, fmt(A), '', { a: '°.' })];
+        traps = [{ v: fmt(per), msg: `That is the angle for one of them. Multiply by the ${c} who chose ${cat}.` }];
+        if ((c * 100) % N === 0) traps.push({ v: fmt(c * 100 / N), msg: 'That is the percentage. A pie chart shares out 360°, not 100.' });
+      } else {
+        res = c; unit = '';
+        q = `A pie chart shows the answers of ${N} ${who} asked ${what}. The ${cat} sector has an angle of ${fmt(A)}°. How many of them chose ${cat}?`;
+        steps = [stp(`Each one of the ${N} gets 360 ÷ ${N} = `, fmt(per), '', { a: '°.' }), stp(`So the number who chose ${cat} is ${fmt(A)} ÷ ${fmt(per)} = `, fmt(c))];
+        traps = [{ v: fmt(A), msg: 'That is the angle. Divide it by the angle for one person to find how many people it stands for.' }];
+      }
+    }
+    return { p: { kind }, q, ans: { type: 'num', v: fmt(res), ...(unit ? { unit } : {}) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  def('picto', { title: 'Pictograms', calc: false, make(r) {
+    const key = r.pick([2, 4, 4, 6, 8, 10, 20]), w = r.int(2, 9), part = key % 4 === 0 ? r.pick([2, 4]) : 2, kind = r.pick(['read', 'read', 'draw']);
+    const frac = part === 2 ? 'half a symbol' : 'a quarter of a symbol', bit = key / part, total = w * key + bit;
+    const [intro, noun, day] = r.pick([['A pictogram shows the number of cars that used a car park each day.', 'cars', 'Monday'], ['A pictogram shows the number of people who visited a museum each day.', 'people', 'Saturday'],
+      ['A pictogram shows the number of ice creams a shop sold each day.', 'ice creams', 'Sunday'], ['A pictogram shows the number of books borrowed from a library each day.', 'books', 'Friday']]);
+    let q, res, steps, traps;
+    if (kind === 'read') {
+      res = total;
+      q = `${intro} One whole symbol stands for ${key} ${noun}. The row for ${day} shows ${w} whole symbols and ${frac}. How many ${noun} does it show?`;
+      steps = [stp(`The whole symbols show ${w} × ${key} = `, fmt(w * key)), stp(`${frac[0] === 'h' ? 'Half a symbol' : 'A quarter of a symbol'} shows ${key} ÷ ${part} = `, fmt(bit)), stp(`Total = ${w * key} + ${fmt(bit)} = `, fmt(total))];
+      traps = [{ v: fmt(w + 1 / part), msg: `That is the number of symbols. Each whole symbol stands for ${key}.` }, { v: fmt(w * key), msg: `Count the part symbol too: ${frac} stands for ${key} ÷ ${part}.` }];
+    } else {
+      res = w + 1 / part;
+      q = `${intro} One whole symbol stands for ${key} ${noun}. How many symbols are needed to show ${total} ${noun}?`;
+      steps = [stp(`Symbols needed = ${total} ÷ ${key} = `, fmt(res)), { t: `That is ${w} whole symbols and ${frac}.` }];
+      traps = [{ v: fmt(total * key), msg: `Divide by ${key}: each symbol stands for ${key} ${noun}, so you need fewer symbols than ${noun}.` }];
+    }
+    return { p: { kind, key }, q, ans: { type: 'num', v: fmt(res) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  const SL_CTX = [['the ages, in years, of the members of a tramping club', 'years'], ['the marks out of 80 that a class scored in a test', 'marks'], ['the times, in seconds, that students took to solve a puzzle', 'seconds'], ['the heights, in cm, of some tomato plants', 'cm']]; // values run from 10 to 69, so every one is possible
+  def('stem-leaf', { title: 'Stem-and-leaf diagrams', calc: false, make(r) {
+    const kind = r.pick(['median', 'median', 'range', 'mode', 'count']), [what, unit] = r.pick(SL_CTX);
+    let xs, n, g = 0;
+    do { n = r.int(11, 17); const lo = r.int(1, 3) * 10; xs = [...Array(n)].map(() => r.int(lo, lo + r.int(25, 39))).sort((a, b) => a - b); }
+    while ((kind === 'mode' && !modeOf(xs)) && g++ < 400);
+    const stems = []; for (let st = Math.floor(xs[0] / 10); st <= Math.floor(xs[n - 1] / 10); st++) stems.push(st);
+    const sl = stems.map((st) => `${st}|${xs.filter((x) => Math.floor(x / 10) === st).map((x) => x % 10).join(' ')}`).join(';');
+    const ks = stems[1] || stems[0], kl = r.int(0, 9);
+    let X, h = 0; do { X = r.int(xs[1], xs[n - 2]); } while (xs.filter((x) => x > X).length < 2 && h++ < 50);
+    const ask = kind === 'count' ? `How many values are more than ${X}?` : `Find the ${kind}.`;
+    const q = `The stem-and-leaf diagram shows ${what}. {sl:${sl}} Key: ${ks} | ${kl} means ${ks * 10 + kl} ${unit}. ${ask}`;
+    let res, steps, traps = [];
+    if (kind === 'median') {
+      const pos = (n + 1) / 2; res = median(xs);
+      steps = [{ t: `There are ${n} values, and the diagram already has them in order.` }];
+      if (n % 2) steps.push(stp(`The median is value number (${n} + 1) ÷ 2 = `, fmt(pos)), stp('Counting along the leaves, that value is ', fmt(res)));
+      else steps.push({ t: `The median is halfway between value number ${n / 2} and value number ${n / 2 + 1}.` }, stp(`Counting along the leaves, they are ${xs[n / 2 - 1]} and ${xs[n / 2]}, so the median is (${xs[n / 2 - 1]} + ${xs[n / 2]}) ÷ 2 = `, fmt(res)));
+      traps = [{ v: fmt(n % 2 ? pos : n / 2), msg: 'That is the position of the median. Count along the leaves to find the value there.' }];
+    } else if (kind === 'range') {
+      res = xs[n - 1] - xs[0];
+      steps = [{ t: `The smallest value is ${xs[0]} (the first leaf) and the largest is ${xs[n - 1]} (the last leaf).` }, stp(`Range = ${xs[n - 1]} ${MI} ${xs[0]} = `, fmt(res))];
+      traps = [{ v: fmt((xs[n - 1] % 10) - (xs[0] % 10)), msg: 'Use the whole values, stem and leaf together (the key shows how), not just the leaves.' }];
+    } else if (kind === 'mode') {
+      const [m, cnt] = modeOf(xs); res = m;
+      steps = [{ t: 'Look for the leaf that appears most often in one row.' }, stp('The value that appears most often is ', fmt(m), '', { a: ` (${cnt} times).` })];
+      traps = [{ v: fmt(m % 10), msg: `That is just the leaf. Put the stem with it: the key shows how, so the value is ${m}.` }, { v: fmt(cnt), msg: `${m} appears ${cnt} times. The mode is the value, not how many times it appears.` }];
+    } else {
+      const big = xs.filter((x) => x > X); res = big.length;
+      steps = [{ t: big.length ? `The values more than ${X} are ${big.join(', ')}.` : `No value is more than ${X}.` }, stp('So the number of values more than ' + X + ' is ', fmt(res))];
+      if (xs.includes(X)) traps.push({ v: fmt(xs.filter((x) => x >= X).length), msg: `"More than ${X}" does not include ${X} itself.` });
+      traps.push({ v: fmt(n - res), msg: `That is how many are ${X} or less.` });
+    }
+    return { p: { kind, n }, q, ans: { type: 'num', v: fmt(res) }, steps, traps: uniq(fmt(res), traps) };
+  } });
+
+  const CMP_CTX = [ // [what is measured, the two groups, what a higher average means, the averages it can have, the ranges it can have]
+    ['the goals two netball teams scored in their games this season', ['the Hawks', 'the Kea'], 'scored more goals on average', [20, 50], [4, 20]],
+    ['the marks out of 100 that two classes got in the same test', ['Class 10R', 'Class 10K'], 'got higher marks on average', [45, 80], [15, 45]],
+    ['the numbers of fish two people caught each day on a fishing trip', ['Aroha', 'Tama'], 'caught more fish on average', [2, 9], [2, 8]],
+    ['the times, in minutes, two groups of trampers took to walk the same track', ['Group A', 'Group B'], 'took longer on average', [40, 90], [5, 30]]];
+  const poss = (s) => (/s$/.test(s) ? `${s}'` : `${s}'s`); // the Hawks' results, Tama's results
+  def('compare-avg', { title: 'Comparing data sets', calc: false, make(r) {
+    const [what, [A, B], more, [aLo, aHi], [sLo, sHi]] = r.pick(CMP_CTX), av = r.pick(['median', 'mean']);
+    const a1 = r.int(aLo, aHi), a2 = r.intEx(aLo, aHi, [a1]), s1 = r.int(sLo, sHi), s2 = r.intEx(sLo, sHi, [s1]);
+    const hiAv = a1 > a2 ? A : B, steady = s1 < s2 ? A : B, cap = (s) => s[0].toUpperCase() + s.slice(1);
+    const st = (x, y) => `${cap(x)} ${more}, and ${poss(y)} results were more consistent.`;
+    const right = st(hiAv, steady), lo = hiAv === A ? B : A, wobbly = steady === A ? B : A;
+    const opts = r.shuffle([st(A, A), st(A, B), st(B, A), st(B, B)]);
+    const q = `The table compares ${what}. {tb: |${cap(av)}|Range;${cap(A)}|${a1}|${s1};${cap(B)}|${a2}|${s2}} Which statement is correct?`;
+    const steps = [{ t: `Compare the averages: ${a1 > a2 ? a1 : a2} is bigger than ${a1 > a2 ? a2 : a1}, so ${hiAv} ${more}.` },
+      { t: `Compare the ranges: ${Math.min(s1, s2)} is smaller than ${Math.max(s1, s2)}, so ${poss(steady)} results were less spread out, which means more consistent.` },
+      stp('So the correct statement is: ', right, 'text')];
+    const traps = [{ v: opts.indexOf(st(hiAv, wobbly)), msg: 'A bigger range means the results are more spread out, so less consistent. The smaller range is the more consistent one.' },
+      { v: opts.indexOf(st(lo, steady)), msg: `Compare the ${av}s: the bigger ${av} belongs to ${hiAv}.` },
+      { v: opts.indexOf(st(lo, wobbly)), msg: `Check both: the bigger ${av} belongs to ${hiAv}, and the smaller range (more consistent) to ${steady}.` }];
+    return { p: { av }, q, ans: { type: 'choice', options: opts, answer: opts.indexOf(right) }, steps, traps };
+  } });
+
   /* =========================================================================================
      Answer checking
      ========================================================================================= */
   const norm = (s) => String(s == null ? '' : s).replace(/[−–—]/g, '-').replace(/\s+/g, ' ').trim();
   function parseNum(raw, opts = {}) { // typed text to a fraction [n, d], or null; also says how it was written
-    let s = norm(raw).replace(/^[a-z]\s*=\s*/i, '').replace(/^\$\s*/, '').replace(/\s*(°c|°|degrees|%|cm|m|kg|g|years?|hours?|days?|minutes?)\s*$/i, '').replace(/,(?=\d{3}\b)/g, '');
+    let s = norm(raw).replace(/^[a-z]\s*=\s*/i, '').replace(/^\$\s*/, '').replace(/\s*(°c|°|degrees|%|mm²|cm²|m²|km²|mm³|cm³|m³|mm|cm|km|m|kg|g|ml|litres?|l|years?|hours?|days?|minutes?|seconds?|people)\s*$/i, '').replace(/,(?=\d{3}\b)/g, '');
     let neg = false;
     if (/^-/.test(s)) { neg = true; s = s.slice(1).trim(); }
     let m, f, how;
@@ -1990,6 +2688,10 @@
     if (!feq(want.f, got.f)) {
       const tr = trapFor((v) => { const p = parseNum(v); return p && feq(p.f, got.f); });
       if (tr) return { ok: false, msg: tr.msg };
+      // an exact decimal answer (ans.allDigits): the division ends, so a decimal rounded or cut short from it is nearly right (found 6 Dec 2026)
+      if (ans.allDigits && got.how.kind === 'dec' && got.how.dp < want.how.dp && Math.abs(got.f[0] / got.f[1] - want.f[0] / want.f[1]) < 10 ** -got.how.dp + 1e-9) {
+        return { ok: false, nearly: true, msg: 'So close. This division ends, so write every digit of the answer instead of rounding it.' };
+      }
       // a rounded answer (ans.dp decimal places): within one unit of the last place is the right working, not rounded (or rounded the wrong way)
       if (ans.dp != null && Math.abs(got.f[0] / got.f[1] - want.f[0] / want.f[1]) <= 10 ** -ans.dp + 1e-9) {
         const to = ans.money ? (ans.dp === 2 ? 'the nearest cent (2 decimal places)' : ans.dp === 0 ? 'the nearest dollar' : `${ans.dp} decimal places`)
@@ -2041,14 +2743,24 @@
     const say = (e, side) => (e ? `${e.closed ? 'closed' : 'open'} circle at ${e.v < 0 ? 'minus ' + -e.v : e.v}` : `arrow to the ${side}`);
     return `<span class="dg nlq"><svg viewBox="0 0 340 58" role="img" aria-label="Number line: ${say(a, 'left')}, ${say(b, 'right')}">${g}</svg></span>`;
   }
+  function tbHTML(body, sl) { // {tb:a|b|c;d|e|f}: a small table, first row and first column as headings; {sl:...}: a stem-and-leaf diagram (stems, then leaves)
+    const rows = body.replace(/&(#?\w+);/g, '&$1\u0000').split(';').map((row) => row.split('|').map((c) => c.replace(/\u0000/g, ';').trim())); // the ; of an escaped < or & is not a new row
+    const cell = (c, i, j) => { const head = sl ? j === 0 : i === 0 || j === 0; return `<span class="${head ? 'th' : 'td'}" role="${head ? (i === 0 && !sl ? 'columnheader' : 'rowheader') : 'cell'}">${c}</span>`; };
+    return `<span class="tb${sl ? ' sl' : ''}" role="table">${rows.map((row, i) => `<span class="tr" role="row">${row.map((c, j) => cell(c, i, j)).join('')}</span>`).join('')}</span>`;
+  }
+
   const FR_H = '<span class="fr"><span>[^<]*</span><span>[^<]*</span></span>'; // a fraction once marked up (its parts hold no tags yet)
   const EQ_FRAC = new RegExp(` = ((?:<span class="mx">[^<]*${FR_H}</span>)|${FR_H})`, 'g');
+  const UNIT_NB = /([0-9]) (mm|cm|km|m|kg|g|ml|litres|litre|°C)(?![A-Za-z0-9_])/g; // a number never ends a line with its unit on the next (as maths_markup)
+  const PT_NB = /\((\u2212?[0-9]+(?:\.[0-9]+)?), (\u2212?[0-9]+(?:\.[0-9]+)?)\)/g; // nor a point split after its comma
   function mtx(s) {
     let h = escH(s);
+    h = h.replace(UNIT_NB, '$1\u00a0$2').replace(PT_NB, '($1,\u00a0$2)'); // before any markup turns into HTML
     h = h.replace(/\{nl:([^{}]+)\}/g, (m, body) => nlSVG(body));
     h = h.replace(/\{f:([^|{}]+)\|([^{}]+)\}/g, '<span class="fr"><span>$1</span><span>$2</span></span>');
     h = h.replace(/\{(\d+) (\d+|□)\/(\d+|□)\}/g, '<span class="mx">$1<span class="fr"><span>$2</span><span>$3</span></span></span>');
     h = h.replace(/\{(\d+|□|\?)\/(\d+|□|\?)\}/g, '<span class="fr"><span>$1</span><span>$2</span></span>');
+    h = h.replace(/\{(tb|sl):([^{}]+)\}/g, (m, k, body) => tbHTML(body, k === 'sl')); // after the fractions, so a cell can hold one
     h = h.replace(EQ_FRAC, ' <span class="eqf">= $1</span>'); // "C =" never ends a line with its fraction on the next (as maths_markup in build_app.py)
     h = h.replace(/ (=|&lt;|&gt;|≤|≥) /g, ' $1 '); // nor "x" with "> −2" on the next line: no-break spaces round a sign
     h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
