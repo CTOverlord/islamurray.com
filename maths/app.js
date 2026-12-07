@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261207-123028';
+const VERSION = '20261208-114255';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -18,13 +18,14 @@ const LS_TEST = 'isla-maths-test-draft'; // a monthly test in progress, so closi
 const LS_PLACE = 'isla-maths-placement-draft'; // the placement check in progress
 const SS_LINKED = 'isla-maths-linked';
 const LS_SCIENCE = 'isla-science-v1'; // the science app's progress: only ever read, for the "Science today" line
+const LS_GATE = 'isla-maths-gate'; // the laptop lock as the sheet last reported it (the science app reads it too)
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until an item comes back, by box
 const REVIEW_LIMIT = 8;
 const QUIZ_SIZE = 10;
 const TURN_SIZE = 5; // questions in a lesson's Your turn
 const STRANDS = ['Basics', 'Number', 'Algebra', 'Geometry', 'Data'];
 
-let COURSE = null, S = null, MODE = 'student', RUN = null;
+let COURSE = null, S = null, MODE = 'student', RUN = null, GATE = null;
 const LESSONS = {};
 let hadController = false, updateWaiting = false;
 
@@ -98,7 +99,9 @@ function blankState() {
     profile: { name: 'Isla', start: null, days: [1, 2, 3, 4, 5], daysOff: [] },
     lessons: {}, items: {}, sessions: [], quizzes: [], flags: [],
     misses: [], followups: [], // what she does after a miss, and how it went the next time
-    placement: null, papers: [] };
+    placement: null, papers: [],
+    offAsks: [], // days off she has asked Dad for (the lock only counts the ones he approves)
+    help: [] }; // the Needs help list: things missed more than once
 }
 function loadState() {
   try {
@@ -117,6 +120,24 @@ const syncMeta = () => { try { return JSON.parse(localStorage.getItem(LS_SYNC)) 
 const setSyncMeta = (m) => { localStorage.setItem(LS_SYNC, JSON.stringify(Object.assign(syncMeta(), m))); paintSyncPill(); };
 const hasProgress = (s) => s && (Object.keys(s.lessons || {}).length || (s.sessions || []).length || s.placement);
 
+/* ---------------- the laptop lock ----------------
+   Andrew's rule (8 December 2026): Isla has all day to do each weekday's maths lesson and science lesson. From
+   midnight, if any lesson up to yesterday is still not done in either subject, her laptop loses nearly all of the
+   internet until she catches up; these apps, Google and WhatsApp keep working. The sheet script works it out and
+   switches NextDNS; the app only shows it. While the lock is on, the plan here follows the lock's own rules:
+   Monday to Friday from the course start, less the days off Dad approves, so the app and the lock always agree. */
+function loadGate() { try { GATE = JSON.parse(localStorage.getItem(LS_GATE)); } catch (e) { GATE = null; } }
+function setGate(g) {
+  if (g === undefined) return; // an answer from a sheet script without the lock says nothing about it
+  GATE = g ? Object.assign({}, g, { got: Date.now() }) : null;
+  try { if (GATE) localStorage.setItem(LS_GATE, JSON.stringify(GATE)); else localStorage.removeItem(LS_GATE); } catch (e) { /* kept in memory */ }
+}
+const lockOn = () => !!(GATE && GATE.on);
+const approvedOff = () => (lockOn() ? Object.keys(GATE.off || {}).filter((d) => GATE.off[d] === true).sort() : []);
+const planStart = (st = S) => (lockOn() ? COURSE.start : st.profile.start || COURSE.start);
+const planDays = (st = S) => (lockOn() ? [1, 2, 3, 4, 5] : st.profile.days);
+const planOff = (st = S) => (lockOn() ? approvedOff() : st.profile.daysOff || []);
+
 /* ---------------- the plan ----------------
    COURSE.lessons is every item in order: the placement check (PC), Start here (S00), the catch-up lessons (K01 to
    K11), the syllabus lessons, then the past-paper days. A catch-up lesson the placement check says she does not
@@ -125,10 +146,10 @@ const inPlan = (l, st = S) => !!l && !(l.kind === 'catchup' && st.placement && s
 const planList = (st = S) => COURSE.lessons.filter((l) => inPlan(l, st));
 const isDone = (id, st = S) => !!(st.lessons[id] && st.lessons[id].done);
 const doneIds = (st = S) => Object.keys(st.lessons).filter((id) => st.lessons[id].done);
-const startDate = () => (S.profile.start || COURSE.start);
+const startDate = () => planStart();
 const breakOn = (d) => (COURSE.breaks || []).find((b) => d >= b.from && d <= b.to);
 function isStudyDay(d, st = S) {
-  return st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d) && !(st.profile.daysOff || []).includes(d);
+  return planDays(st).includes(parseISO(d).getDay()) && !breakOn(d) && !planOff(st).includes(d);
 }
 function studyDaysBetween(from, to, st = S) {
   let n = 0;
@@ -141,26 +162,39 @@ function counts(st = S) {
   return { done: pl.filter((l) => isDone(l.id, st)).length, total: pl.length,
     lessonsDone: pl.filter((l) => !isPaperItem(l) && isDone(l.id, st)).length, lessonsTotal: pl.filter((l) => !isPaperItem(l)).length };
 }
+function doable(st = S) {
+  // she works through the plan in order, so nothing past the first lesson still being written can be expected of her
+  // (the lock counts the same way)
+  const pl = planList(st);
+  let stop = pl.findIndex((l) => !l.ready && !isDone(l.id, st));
+  if (stop < 0) stop = pl.length;
+  const out = { lessons: 0, papers: 0 };
+  pl.forEach((l, i) => { if (isDone(l.id, st) || i < stop) out[isPaperItem(l) ? 'papers' : 'lessons']++; });
+  return out;
+}
+function expectedBy(upTo, st = S) {
+  // items the plan expects done by the end of upTo (the lock counts the same way)
+  const start = planStart(st), can = doable(st), pf = COURSE.papersFrom;
+  if (upTo < start) return 0;
+  if (!pf) return Math.min(studyDaysBetween(start, upTo, st), can.lessons + can.papers);
+  // one item per study day, except that past papers wait for August: before then the plan expects at most
+  // every lesson, so finishing early never turns into "behind" over June and July
+  const before = studyDaysBetween(start, upTo < pf ? upTo : addDays(pf, -1), st);
+  const after = upTo >= pf ? studyDaysBetween(pf > start ? pf : start, upTo, st) : 0;
+  return Math.min(before, can.lessons) + Math.min(after, can.papers);
+}
 function status(st = S) {
-  const t = today(), start = st.profile.start || COURSE.start;
+  const t = today(), start = planStart(st);
   const done = counts(st).done;
   const todayStudy = t >= start && isStudyDay(t, st);
   const todayDone = lessonDoneOn(t, st);
   const upTo = todayStudy && !todayDone ? addDays(t, -1) : t;
-  let expected = upTo < start ? 0 : studyDaysBetween(start, upTo, st);
-  const pf = COURSE.papersFrom;
-  if (pf && upTo >= start) {
-    // one item per study day, except that past papers wait for August: before then the plan expects at most
-    // every lesson, so finishing early never turns into "behind" over June and July
-    const before = studyDaysBetween(start, upTo < pf ? upTo : addDays(pf, -1), st);
-    const after = upTo >= pf ? studyDaysBetween(pf > start ? pf : start, upTo, st) : 0;
-    expected = Math.min(before, counts(st).lessonsTotal) + after;
-  }
+  const expected = expectedBy(upTo, st);
   return { done, expected, diff: done - expected, todayStudy, todayDone, before: t < start };
 }
 function statusChip(st = S) {
   const s = status(st);
-  if (s.before) return `<span class="chip acc">Starts ${fmt(st.profile.start || COURSE.start)}</span>`;
+  if (s.before) return `<span class="chip acc">Starts ${fmt(planStart(st))}</span>`;
   if (s.diff === 0) return '<span class="chip ok">On track</span>';
   if (s.diff > 0) return `<span class="chip ok">${s.diff} ahead</span>`;
   return `<span class="chip ${s.diff <= -3 ? 'bad' : 'warn'}">${-s.diff} behind</span>`;
@@ -169,7 +203,7 @@ function nextLesson(st = S) { return planList(st).find((l) => !isDone(l.id, st))
 function projection(st = S) {
   // walk forward through study days, one item each, from today (or the start date)
   const remaining = planList(st).filter((l) => !isDone(l.id, st));
-  const t = today(), start = st.profile.start || COURSE.start;
+  const t = today(), start = planStart(st);
   let d = t < start ? start : t;
   if (lessonDoneOn(t, st) && d === t) d = addDays(d, 1);
   const dates = {};
@@ -197,7 +231,7 @@ function projection(st = S) {
    every device. */
 const STREAK_MILESTONES = { 5: 'The habit is forming.', 10: 'Double figures.', 15: '', 20: 'This is a real habit now.', 25: '', 30: '', 40: '', 50: 'That is serious consistency.', 60: '', 75: '', 100: 'One hundred. That is how exams get won.', 125: '', 150: '' };
 const STREAK_RULES = 'A day counts when you do a new lesson, a past-paper day or a monthly test. Weekends, days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
-const plannedDay = (d, st = S) => d >= (st.profile.start || COURSE.start) && isStudyDay(d, st);
+const plannedDay = (d, st = S) => d >= planStart(st) && isStudyDay(d, st);
 const lessonWaiting = (st = S) => { const n = nextLesson(st); return !!(n && n.ready && !paperWait(n)); };
 function streakDays(st = S) {
   const days = new Set();
@@ -220,13 +254,13 @@ const streak = (st = S) => streakInfo(st).now;
 const nextMilestone = (n) => Object.keys(STREAK_MILESTONES).map(Number).find((m) => m > n);
 function recentDaysOff(st = S) {
   const t = today(), from = addDays(t, -27);
-  return (st.profile.daysOff || []).filter((d) => d >= from && d <= t && st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d)).sort();
+  return planOff(st).filter((d) => d >= from && d <= t && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)).sort();
 }
 const flame = (n) => `<svg class="flame${n ? '' : ' cold'}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 1.5C12.8 4.6 15.6 6.6 17.3 9.3c1.8 2.8 2.1 6.6.1 9.4-1.9 2.8-5.7 3.9-8.8 2.6C5.4 20 3.6 16.4 4.5 13c.5-2 1.9-3.6 3.3-5 .1 1.6.8 3 2 3.7C9.5 8 10.4 4.4 12 1.5z"/><path class="i" d="M12.3 11.2c1.3 1.5 2.9 3 2.8 5.2-.1 2.2-1.9 3.8-3.9 3.6-2-.2-3.3-2.2-2.8-4.1.3-1.1 1.1-2 1.8-2.8.2.8.7 1.5 1.4 1.8-.4-1.3-.1-2.6.7-3.7z"/></svg>`;
 const DAY_WORDS = { done: 'done', off: 'day off', rest: 'no session planned', todo: 'to do today', missed: 'missed', plan: 'planned' };
 function dayState(d, st, info, t) {
   if (info.days.has(d)) return 'done';
-  if ((st.profile.daysOff || []).includes(d) && st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
+  if (planOff(st).includes(d) && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
   if (!plannedDay(d, st)) return 'rest';
   if (d === t) return 'todo';
   return d < t ? 'missed' : 'plan';
@@ -244,7 +278,7 @@ function streakWeeks(st, info, weeks) {
 function streakMessage(info, st = S) {
   const s = status(st), what = lessonWaiting(st) ? 'lesson' : 'review', nx = nextMilestone(info.now);
   if (info.today) return info.now === 1 ? 'Day one done. Your next study day makes it two.' : `Today counts.${nx ? ` ${nx - info.now} more to reach ${nx}.` : ''}`;
-  if (s.before && !info.now) return `Your plan starts ${fmt(st.profile.start || COURSE.start)}. Starting before then starts your streak early.`;
+  if (s.before && !info.now) return `Your plan starts ${fmt(planStart(st))}. Starting before then starts your streak early.`;
   if (info.todayPlanned) return info.now ? `Do today's ${what} to make it ${info.now + 1}.` : info.best ? `Start a new run today. Your best is ${info.best}.` : `Do today's ${what} to start your streak.`;
   return info.now ? `No session planned today, so your streak is safe. A ${what} today adds a bonus day.` : `No session planned today. A ${what} today starts your streak.`;
 }
@@ -271,7 +305,7 @@ function streakNote(before) {
 function weekCount(st = S) {
   const ws = weekStart(today());
   const we = addDays(ws, 6);
-  const start = st.profile.start || COURSE.start;
+  const start = planStart(st);
   const done = (st.sessions || []).filter((x) => x.kind === 'lesson' && x.date >= ws && x.date <= we).length;
   const planned = we < start ? 0 : studyDaysBetween(ws < start ? start : ws, we, st);
   return { done, planned };
@@ -349,6 +383,8 @@ function mergeStates(a, b) {
   base.misses = union(base.misses, other.misses);
   base.followups = union(base.followups, other.followups);
   base.papers = union(base.papers, other.papers);
+  base.offAsks = union(base.offAsks, other.offAsks);
+  base.help = union(base.help, other.help);
   if (other.placement && (!base.placement || (other.placement.t || 0) > (base.placement.t || 0))) base.placement = other.placement;
   base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return base;
@@ -361,7 +397,7 @@ async function api(method, payload) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), API_TIMEOUT[method] || 30000);
   try {
     const r = method === 'GET'
-      ? await fetch(`${COURSE.api}?a=get&k=${encodeURIComponent(payload.k)}`, { cache: 'no-store', signal: ctl.signal })
+      ? await fetch(`${COURSE.api}?a=${payload.a || 'get'}&k=${encodeURIComponent(payload.k)}`, { cache: 'no-store', signal: ctl.signal })
       : await fetch(COURSE.api, { method: 'POST', body: JSON.stringify(payload), signal: ctl.signal });
     return await r.json();
   } catch (e) {
@@ -386,6 +422,7 @@ async function syncNow(opts = {}) {
     const j = await api('POST', { k: studentKey(), state: S, summary: buildSummary(S) });
     if (!j.ok) throw Object.assign(new Error(j.error || 'not saved'), { refused: j.error === 'key' });
     retryDelay = 0; clearTimeout(retryTimer);
+    setGate(j.gate); paintLock();
     if (j.newer && j.state) {
       S = mergeStates(S, j.state); save(false); syncAgain = true;
     } else if (S.updatedAt === sentAt) {
@@ -407,6 +444,7 @@ async function pullAndMerge() {
   if (!COURSE || !S || !COURSE.api || !studentKey()) return;
   try {
     const j = await api('GET', { k: studentKey() });
+    if (j.ok) { setGate(j.gate); paintLock(); }
     if (j.ok && j.state) {
       const before = JSON.stringify(S);
       S = mergeStates(S, j.state);
@@ -465,7 +503,7 @@ function buildSummary(st) {
   const s = status(st), n = counts(st), sc = scoreStats(st), p = projection(st), wk = weekCount(st), str = byStrand(st);
   const si = streakInfo(st), offs = recentDaysOff(st), hs = helpStats(st), lv = levelStats(st);
   const last = (st.sessions || []).filter((x) => x.kind === 'lesson').slice(-1)[0];
-  const onPlan = s.before ? `Starts ${fmt(st.profile.start || COURSE.start, true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} days ahead` : `${-s.diff} days behind`;
+  const onPlan = s.before ? `Starts ${fmt(planStart(st), true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} days ahead` : `${-s.diff} days behind`;
   const quiz = weekQuizzes(st).slice(-1)[0];
   const mt = monthTests(st).slice(-1)[0], due = testDue(st), nt = nextTest(st), ntDate = nt && !due ? testDate(nt, st, p) : null;
   const pp = (st.papers || []).slice(-1)[0];
@@ -492,6 +530,9 @@ function buildSummary(st) {
     ['Skills that keep coming back', stuck.length ? stuck.slice(0, 6).map((x) => skillTitle(x.skill)).join('; ') : 'None'],
     ['Last lesson', last ? `${fmt(last.date)}: ${last.lesson} ${(lessonMeta(last.lesson) || {}).title || ''}` : '-'],
     ['Confusing bits flagged', String((st.flags || []).length)],
+    ['Laptop lock', lockSummary()],
+    ['Days off asked for', (st.offAsks || []).filter((a) => !a.cancelled && a.to >= addDays(today(), -14)).map((a) => `${rangeTxt(a)} (${ASK_WORDS[askState(a)]})`).join('; ') || 'None'],
+    ['Needs help', openHelp(st).length ? `${openHelp(st).length}: ${openHelp(st).map((h) => h.q).join('; ')}` : 'Nothing open'],
     // what she does after a wrong answer, and whether that question was right the next time it came up on a later day
     ...hs.rows.map((r) => [`After a miss: ${r.label.toLowerCase()}`, r.n ? `${plural(r.n, 'time')}; right next time ${nextTimeTxt(r)}` : '-']),
     ['Questions like it, right first go', hs.twinOf ? `${hs.twinRight} of ${hs.twinOf}` : '-'],
@@ -512,7 +553,9 @@ function buildSummary(st) {
     : [fmt(q.date, true), 'Weekly quiz', `${q.score}/${q.of}`]));
   const papers = (st.papers || []).slice().reverse().map((x) => [fmt(x.date, true), x.paper, x.series || '', `${x.score}/${x.of}`, `${pct(x.score, x.of)}%`, x.note || '']);
   const flags = (st.flags || []).slice().reverse().map((f) => [fmt(f.date, true), f.lesson, f.where, f.note]);
-  return { summary, sessions, placement, quizzes, papers, flags };
+  const help = (st.help || []).filter((h) => !h.done || h.done >= addDays(today(), -60)).slice().reverse().map((h) => [fmt(h.date, true), h.lesson || '', h.q, h.why,
+    h.done ? `Sorted ${fmt(h.done)} (${h.how || ''})` : `Open${(h.right || []).length ? `, right on ${fmt(h.right[0])}` : ''}`]);
+  return { summary, sessions, placement, quizzes, papers, flags, help };
 }
 
 /* ---------------- routing ---------------- */
@@ -547,6 +590,7 @@ const go = (hash) => { if (location.hash === hash) route(); else location.hash =
 /* ---------------- Today ---------------- */
 function scienceLine() {
   // Isla's science progress on this phone (same site, so it can be read; it is never changed from here)
+  if (lockOn()) return ''; // the lock card shows science
   let sc = null;
   try { sc = JSON.parse(localStorage.getItem(LS_SCIENCE)); } catch (e) { return ''; }
   if (!sc || !sc.profile || !Array.isArray(sc.sessions)) return '';
@@ -563,7 +607,7 @@ function todayMain(next, s, br, planned) {
   const note = s.before ? 'You can start early. Anything you do now puts you ahead.' : br ? 'Enjoy the break. A lesson now just puts you ahead.' : planned ? '' : 'You can still do one now to get ahead.';
   const rev = Math.min(dueCount(), REVIEW_LIMIT);
   const revLi = rev ? `<li>Review: ${rev} questions on earlier lessons (about ${Math.max(2, Math.round(rev * 0.6))} minutes)</li>` : '';
-  const offBtn = planned ? '<div class="row between" style="margin-top:6px"><button class="link dim small" data-action="day-off">Taking today off (ski day or trip)</button></div>' : '';
+  const offBtn = planned && !lockOn() ? '<div class="row between" style="margin-top:6px"><button class="link dim small" data-action="day-off">Taking today off (ski day or trip)</button></div>' : '';
   let title = esc(next.title), what = '', btn = `Start ${planned || s.before ? "today's session" : 'a lesson'}`;
   if (next.kind === 'placement') {
     what = `<ol class="small" style="margin-top:10px"><li>28 short questions on the basics: number, fractions, percentages, ratio and algebra</li>
@@ -625,25 +669,151 @@ function renderToday() {
     const draft = testDraft(), going = draft && draft.id === tdue.id && draft.stage !== 'intro';
     testCard = `<div class="card feature"><div class="step-label">Monthly test</div><h2>${esc(tdue.title)} is ready</h2>
       <p class="small">Exam format: Section A without a calculator, then Section B with one, including questions you do on paper and mark yourself. About ${tdue.minutes || 40} minutes, best done in one go with no notes.</p>
-      <p class="small muted" style="margin-top:6px">It covers ${esc(tdue.first ? `everything up to the end of ${tdue.monthName}` : `your ${tdue.monthName} lessons`)}, and counts as this week's quiz.</p>
+      <p class="small muted" style="margin-top:6px">It covers ${esc(tdue.first ? `everything up to the end of ${tdue.monthName}` : `your ${tdue.monthName} lessons, plus a few questions from earlier months`)}, and counts as this week's quiz.</p>
       <a class="btn small" style="margin-top:12px" href="#/test/${tdue.id}">${going ? 'Carry on with the test' : 'Start the test'}</a></div>`;
   }
   const sinceQuiz = lessonsSinceQuiz();
   // while a monthly test is waiting it stands in for the weekly quiz, so there are never two tests at once
-  const quizCard = !tdue && sinceQuiz.length >= 5 ? `<div class="card"><h2>Weekly quiz ready</h2>
-      <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons and a few older ones, all new numbers. About 12 minutes.</p>
+  const quizCard = quizReady() ? `<div class="card"><h2>Weekly quiz ready</h2>
+      <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons, plus older topics you have found harder, all new numbers. About 12 minutes. It comes before your next new lesson.</p>
       <a class="btn soft small" style="margin-top:12px" href="#/quiz">Start the quiz</a></div>` : '';
   const p = projection(), wk = weekCount();
   app().innerHTML = `
     <section class="hello"><h1>Kia ora, ${esc(S.profile.name || 'Isla')}</h1>
       <p class="sub">${fmt(t)} ${statusChip()}</p></section>
+    ${lockCard()}
     ${streakCard()}
-    ${main}${testCard}${quizCard}${scienceLine()}
+    ${main}${helpTodayCard()}${testCard}${quizCard}${scienceLine()}
     <div class="kpis section">
       <div class="kpi"><b>${n.lessonsDone}</b><span>of ${n.lessonsTotal} lessons</span></div>
       <div class="kpi"><b>${wk.done}${wk.planned ? '/' + wk.planned : ''}</b><span>this week</span></div>
       <div class="kpi"><b>${p.finish ? fmt(p.finish).replace(/^\w+ /, '') : '-'}</b><span>new lessons done by</span></div>
     </div>`;
+  if (lockOn() && navigator.onLine && Date.now() - (GATE.got || 0) > 5 * 60000) refreshGate(false); // the lock card catches up by itself
+}
+const quizReady = () => !testDue() && lessonsSinceQuiz().length >= 5;
+
+/* ---------------- the lock card ----------------
+   What the sheet last said about the laptop lock, how old that is, and what keeps tomorrow open. Refreshes by
+   itself (every save, every 5 minutes while Today is open, and when the app comes back to the front). */
+let gateBusy = false;
+const pageNow = () => (location.hash || '#/today').replace(/^#\/?/, '').split('/')[0] || 'today';
+async function refreshGate(loud) {
+  const k = MODE === 'parent' ? parentKey() : studentKey();
+  if (!COURSE || !COURSE.api || !k || gateBusy) return;
+  gateBusy = true; paintLock();
+  try {
+    if (MODE === 'student' && syncMeta().dirtySince) await syncNow(); // the sheet needs her latest progress first
+    const j = await api('GET', { k, a: 'gate' });
+    if (!j.ok) throw new Error(j.error || 'no answer');
+    setGate(j.gate);
+    if (MODE === 'parent' && parentData) { parentData.gate = j.gate; localStorage.setItem(LS_PARENT_CACHE, JSON.stringify(parentData)); }
+    if (loud) toast(!lockOn() ? 'The lock is not switched on.' : GATE.open === false ? 'Checked: still locked. See what is left below.' : 'Checked: your laptop is open.');
+  } catch (e) {
+    if (loud) toast('Could not reach the progress sheet just now. Try again in a minute.');
+  }
+  gateBusy = false;
+  if (MODE === 'parent') renderParent(); else paintLock();
+}
+function paintLock() {
+  if (MODE === 'parent') return renderParent();
+  const el = document.getElementById('lock-status');
+  if (el && lockOn()) { el.innerHTML = lockStatusHTML(); el.closest('.lock').className = lockClass(); }
+  else if (MODE === 'student' && pageNow() === 'today' && !!el !== lockOn()) renderToday(); // switched on or off: redraw Today
+}
+function lockNow() {
+  const g = GATE, t = today(), info = g.info || {};
+  const before = !!(g.from && t < g.from);
+  const known = g.today === t && info.day === t;
+  const locked = !before && known && (g.open === false || (g.open == null && info.open === false));
+  const live = g.live && g.live.at && Date.now() - g.live.at < 30 * 60000 ? g.live.blocked : null;
+  const hand = known && !before && g.open != null && live !== null && live === g.open; // NextDNS differs from the lock's answer
+  // shut: what her laptop actually has now (a change Dad makes by hand in NextDNS wins until the answer next changes)
+  return { before, known, locked, shut: hand ? live : locked, live, hand, subs: (known ? info.subjects : []) || [] };
+}
+const lockClass = () => { const n = lockNow(); return `card lock ${n.before || !n.known ? '' : n.shut ? 'locked' : 'open'}`; };
+function lockLine(s) {
+  const what = s.id === 'science' ? 'science' : 'maths';
+  if (s.error) return `<li><b>${esc(s.name)}</b>: could not be checked just now, so it does not count against you. <span class="muted">${esc(s.error)}</span></li>`;
+  if (s.behind) return `<li class="behind"><b>${esc(s.name)}</b>: ${plural(s.behind, 'lesson')} to catch up${s.leftTonight > s.behind ? `, then today's ${what} lesson` : ''}</li>`;
+  if (s.leftTonight) return `<li><b>${esc(s.name)}</b>: ${s.leftTonight === 1 ? `today's ${what} lesson` : `${s.leftTonight} lessons`} still to do</li>`;
+  return `<li class="done"><b>${esc(s.name)}</b>: ${s.today ? 'done for today' : 'nothing due today'} ✓</li>`;
+}
+function lockStatusHTML() {
+  const g = GATE, n = lockNow(), t = today();
+  const left = n.subs.filter((s) => !s.error).reduce((a, s) => a + (s.leftTonight || 0), 0);
+  const studyToday = n.subs.some((s) => s.today), sciLeft = n.subs.some((s) => s.id === 'science' && (s.behind || s.leftTonight));
+  let head, body = '';
+  if (n.before) {
+    head = `The laptop lock starts ${fmt(g.from)}`;
+    body = "From then, each weekday's maths and science lesson needs doing by midnight. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
+  } else if (!n.known) {
+    head = 'Laptop lock'; body = gateBusy ? 'Checking today…' : 'Not checked yet today.';
+  } else if (n.shut) {
+    head = 'Your laptop is locked';
+    body = n.hand ? 'Dad has locked it himself for now.' : 'Catch up and it opens again within a few minutes. These apps, Google and WhatsApp still work.';
+  } else {
+    head = 'Your laptop is open';
+    body = n.hand && n.locked ? 'Dad has opened it for now, but you are still behind. Catch up today:'
+      : left ? 'To keep it open tomorrow, before midnight do:' : studyToday ? "Today's lessons are done, so tomorrow is open too." : 'No lessons due today.';
+  }
+  const offToday = approvedOff().includes(t) ? '<p class="small">Today is a day off, approved by Dad.</p>' : '';
+  const lines = n.subs.length && (n.locked || left || n.before) ? `<ul class="lock-lines small">${n.subs.map(lockLine).join('')}</ul>` : '';
+  return `<div class="row between"><h2>${esc(head)}</h2>${n.known && !n.before ? `<span class="chip ${n.shut ? 'bad' : 'ok'}">${n.shut ? 'Locked' : 'Open'}</span>` : ''}</div>
+    <p class="small">${body}</p>${offToday}${lines}
+    ${g.error && n.known ? '<p class="tiny muted">The lock could not be switched the last time it tried. It tries again every 10 minutes.</p>' : ''}
+    <div class="row between lock-foot"><span class="tiny muted">Checked ${g.infoAt ? ago(g.infoAt) : 'not yet'}${g.infoAt && Date.now() - g.infoAt > 30 * 60000 ? ' (could be out of date)' : ''}</span>
+      <span class="row">${sciLeft ? '<a class="btn small ghost" href="/science/">Open science</a>' : ''}<button class="btn small soft" data-action="gate-check" ${gateBusy ? 'disabled' : ''}>${gateBusy ? 'Checking…' : 'Check now'}</button></span></div>
+    <p class="tiny muted">Did a lesson in the other app? Tap Check now.</p>`;
+}
+function lockCard() {
+  if (!lockOn()) return '';
+  return `<div class="${lockClass()}"><div id="lock-status">${lockStatusHTML()}</div>${offAskHTML()}</div>`;
+}
+function lockSummary() {
+  if (!lockOn()) return 'Not switched on';
+  const n = lockNow();
+  if (n.before) return `Starts ${fmt(GATE.from, true)}`;
+  if (!n.known) return 'Not checked yet today';
+  const subs = n.subs.map((s) => `${s.name.toLowerCase()} ${s.error ? 'not checked' : s.behind ? `${s.behind} behind` : 'up to date'}`).join(', ');
+  return `${n.shut ? 'Locked' : 'Open'} (${subs}), checked ${fmtTime(GATE.infoAt)}${n.hand ? '; changed by hand in NextDNS' : ''}`;
+}
+function lockDoneLine() {
+  // on a lesson's Done screen: what today's work means for tomorrow
+  if (!lockOn()) return '';
+  const t = today(), n = lockNow(), mathsLeft = Math.max(0, expectedBy(t) - counts().done);
+  const sci = n.subs.find((s) => s.id === 'science');
+  const sciLeft = sci && !sci.error ? sci.leftTonight : 0;
+  const msg = mathsLeft ? `Your laptop needs ${plural(mathsLeft, 'more maths lesson')} today to stay open tomorrow.`
+    : sciLeft ? `Maths is done for today. Science still needs ${sciLeft === 1 ? "today's lesson" : `${sciLeft} lessons`} to keep your laptop open tomorrow.`
+    : n.shut ? 'Maths is caught up. Your laptop opens within a few minutes, once the sheet has your progress.'
+    : 'Maths is done for today, so it will not lock your laptop tomorrow.';
+  return `<div class="callout ${mathsLeft || sciLeft ? 'remember' : 'tip'}" style="text-align:left">${msg}</div>`;
+}
+/* days off while the lock is on: she asks, Dad approves in his parent view, and only then does the lock count it */
+const ASK_WORDS = { waiting: 'waiting for Dad', approved: 'approved ✓', declined: 'Dad said not this time', none: 'weekend only, nothing to ask' };
+function weekdaysIn(from, to) {
+  const out = [];
+  for (let d = from, g = 0; d <= to && g < 62; d = addDays(d, 1), g++) if ([1, 2, 3, 4, 5].includes(parseISO(d).getDay())) out.push(d);
+  return out;
+}
+function askState(a, off = (GATE && GATE.off) || {}) {
+  const days = weekdaysIn(a.from, a.to);
+  if (!days.length) return 'none';
+  if (days.some((d) => off[d] === false)) return 'declined';
+  return days.every((d) => off[d] === true) ? 'approved' : 'waiting';
+}
+const rangeTxt = (a) => (a.from === a.to ? fmt(a.from) : `${fmt(a.from)} to ${fmt(a.to)}`);
+function offAskHTML() {
+  const t = today();
+  const asks = (S.offAsks || []).filter((a) => !a.cancelled && a.to >= addDays(t, -7)).sort((x, y) => (x.from < y.from ? -1 : 1));
+  return `<details class="ask-off"><summary class="link small">Need a day off? Ask Dad</summary>
+      <p class="small muted" style="margin-top:6px">For ski days, races and trips. Once Dad approves it, that day is not a study day and your laptop stays open. Message him on WhatsApp too, so he knows to look.</p>
+      <div class="row" style="gap:8px;margin-top:8px"><div style="flex:1"><label class="lab tiny" for="ask-from">From</label><input class="field" type="date" id="ask-from" value="${t}"></div>
+        <div style="flex:1"><label class="lab tiny" for="ask-to">To (if more than a day)</label><input class="field" type="date" id="ask-to"></div></div>
+      <input class="field" id="ask-why" maxlength="80" placeholder="What for? (ski race, trip)" autocomplete="off" style="margin-top:8px">
+      <button class="btn small" style="margin-top:8px" data-action="ask-off">Send to Dad</button></details>
+    ${asks.length ? `<ul class="list ask-list">${asks.map((a) => { const st = askState(a); return `<li><span class="grow small"><b>${rangeTxt(a)}</b>${a.why ? ` · ${esc(a.why)}` : ''}<br><span class="muted">${ASK_WORDS[st]}</span></span>${st === 'waiting' && a.to >= t ? `<button class="link dim small" data-action="ask-cancel" data-id="${a.id}">Cancel</button>` : ''}</li>`; }).join('')}</ul>` : ''}`;
 }
 function lessonsSinceQuiz() {
   const last = (S.quizzes || []).slice(-1)[0]; // a monthly test counts as that week's quiz
@@ -787,7 +957,9 @@ const missRec = (id) => (S.misses || []).find((x) => x.id === id);
 function startMiss(key, where, lesson, guessed) {
   const m = { id: uid(), t: Date.now(), date: today(), key, lesson, where };
   if (guessed) m.guessed = true;
+  const before = (S.misses || []).some((x) => x.key === key && x.date < m.date);
   (S.misses = S.misses || []).push(m);
+  if (before) flagHelp(key, lesson, 'Missed on two different days');
   save();
   return { missId: m.id, t0: Date.now(), guessed: !!guessed }; // the panel's own state; the log entry is found by id
 }
@@ -806,6 +978,11 @@ function markGuessed(key) {
 function noteFollowup(key, right, where) {
   // the next time a missed question comes up on a later day: did it stick?
   const t = today(), linked = new Set((S.followups || []).map((f) => f.miss));
+  const h = openHelp().find((x) => x.key === key);
+  if (h && right && t > h.date && !(h.right = h.right || []).includes(t)) {
+    h.right.push(t);
+    if (h.right.length >= 2) { h.done = t; h.how = 'right on two later days'; }
+  }
   const m = (S.misses || []).filter((x) => x.key === key && x.date < t && !linked.has(x.id)).pop();
   if (m) (S.followups = S.followups || []).push({ id: uid(), t: Date.now(), date: t, miss: m.id, key, right: !!right, where });
 }
@@ -854,7 +1031,9 @@ function missPanel(ui, q, lessonId, nav) {
   else if (!waiting) btns.push(`<button class="btn" data-action="${nav.action}">${nav.label}</button>`);
   if (!ui.ownOpen) btns.push('<button class="btn soft" data-action="m-own">Put it in my own words</button>');
   if (waiting) btns.push(`<button class="btn ghost" data-action="${nav.action}">Move on →</button>`);
+  const mr = missRec(ui.missId), helpNow = mr && openHelp().some((x) => x.key === mr.key);
   return `<div class="miss"><p class="miss-lead small">${ui.guessed ? 'Good call to say so. It comes back tomorrow, and here is the reasoning.' : 'Take your time with this one. Nothing moves on until you choose.'}</p>
+    ${helpNow ? `<div class="callout trap"><b>Ask for help with this one.</b> It has caught you out more than once, so it is on your Needs help list. Ask Dad, Mum, your teacher or a friend to go through it with you. Read the explanation below first, then show them where it stops making sense.</div>` : ''}
     ${q.more ? `<details class="explain step" data-track="more" ${ui.moreOpen ? 'open' : ''}><summary>Step by step</summary><div class="prose">${q.more}</div></details>` : ''}
     ${explainSimply(lessonId, nav.link, ui.simpleOpen)}
     ${twin}${own}
@@ -866,6 +1045,48 @@ function explainSimply(id, link, open) {
   if (!l || !l.layers || !l.layers.simple) return '';
   return `<details class="explain" data-track="simple" ${open ? 'open' : ''}><summary>Explain it simply</summary><div class="prose">${l.layers.simple}</div>
     <p class="tiny muted" style="margin-top:8px">From <b>${esc(l.title)}</b>.${link ? ` <a href="#/lesson/${l.id}">Open the whole lesson</a>` : ''}</p></details>`;
+}
+/* ---------------- needs help ----------------
+   Andrew (8 December 2026): if she does not understand something, explain it further or tell her to ask for help.
+   The help panel after a miss is the further explanation. When that has not been enough (the same question or skill
+   missed on two different days, or missed and then one like it missed too) it goes on her Needs help list, with a
+   plain "ask for help" message. The list shows on Today, Progress, the parent view and the sheet. An item comes off
+   by itself once she gets it right on two later days, or when she taps Sorted after someone has been through it. */
+const openHelp = (st = S) => (st.help || []).filter((h) => !h.done);
+function helpLabel(key) {
+  if (key.startsWith('g:')) return skillTitle(key.slice(2));
+  const [id, ref = ''] = key.split(':'), l = LESSONS[id], n = Number(ref.slice(1));
+  if (l && ref[0] === 'q' && (l.check || [])[n]) return plain(l.check[n].q).slice(0, 160);
+  if (l && ref[0] === 'c' && (l.cards || [])[n]) return plain(l.cards[n].front).slice(0, 160);
+  return kTitle(id);
+}
+function flagHelp(key, lesson, why) {
+  if (!key || openHelp().some((x) => x.key === key)) return;
+  (S.help = S.help || []).push({ id: uid(), t: Date.now(), date: today(), key, q: helpLabel(key), why,
+    lesson: lesson || (key.startsWith('g:') ? skillLesson(key.slice(2)) : key.split(':')[0]) || '', right: [] });
+}
+function missedTwin(ui) {
+  const m = ui && missRec(ui.missId);
+  if (m) { flagHelp(m.key, m.lesson, 'Missed it, then one like it too'); save(); }
+}
+function helpList(st, parent) {
+  const hs = openHelp(st);
+  return `<ul class="list">${hs.map((h) => { const m = lessonMeta(h.lesson);
+    return `<li><span class="grow small"><b>${esc(h.q)}</b><br><span class="muted">${m ? `${esc(m.title)} · ` : ''}${esc(h.why)} · since ${fmt(h.date)}${(h.right || []).length ? ` · right on ${fmt(h.right[0])}, once more takes it off` : ''}</span></span>
+      ${parent ? '' : `<span class="help-btns">${m && m.ready ? `<a class="btn small ghost" href="#/lesson/${m.id}">Lesson</a>` : ''}<button class="btn small soft" data-action="help-sorted" data-id="${h.id}">Sorted</button></span>`}</li>`; }).join('')}</ul>`;
+}
+function helpTodayCard() {
+  if (!openHelp().length) return '';
+  return `<div class="card needs-help"><h2>Needs help (${openHelp().length})</h2>
+    <p class="small">These have caught you out more than once. Ask Dad, Mum, your teacher or a friend to go through them with you. Each one comes off by itself once you get it right on two more days, or tap Sorted once someone has explained it and it makes sense.</p>
+    ${helpList(S, false)}</div>`;
+}
+function needsHelpCard(st, parent) {
+  const open = openHelp(st), recent = (st.help || []).filter((h) => h.done && h.done >= addDays(today(), -30));
+  if (!open.length && !recent.length) return '';
+  return `<div class="card needs-help"><h2>Needs help</h2>
+    ${open.length ? `<p class="small muted">Missed on two different days, or missed and then one like it missed too. ${parent ? `Worth going through with ${esc(st.profile.name || 'Isla')}.` : 'Ask someone to go through these with you.'}</p>${helpList(st, parent)}` : '<p class="small muted">Nothing open right now.</p>'}
+    ${recent.length ? `<p class="small" style="margin-top:8px">Sorted in the last month: ${recent.map((h) => `${esc(h.q)} <span class="muted">(${fmt(h.done)}, ${esc(h.how || 'sorted')})</span>`).join('; ')}</p>` : ''}</div>`;
 }
 function firstPerLesson(rows, idOf) {
   const seen = new Set();
@@ -1048,14 +1269,20 @@ function lessonSteps(l) {
 async function startSession() {
   const next = nextLesson();
   if (!next || !next.ready) return;
-  const target = itemHash(next), due = dueItems();
-  if (due.length && !isPaperItem(next)) {
-    RUN = { kind: 'review', queue: await buildReviewQueue(due), i: 0, score: 0, of: 0, then: target, inSession: true };
-    go('#/review');
-  } else {
-    RUN = null;
-    go(target);
-  }
+  const target = itemHash(next);
+  if (isPaperItem(next) || next.kind === 'placement' || !(await preLesson(target))) { RUN = null; go(target); }
+}
+async function preLesson(target) {
+  // Andrew (8 December 2026): lots of going back over what she has learned. So before every new lesson, however she
+  // gets to it: the weekly quiz when it is ready, otherwise the review that is due. Returns false when nothing is.
+  if (quizReady()) { RUN = { kind: 'pre-quiz', then: target }; go('#/quiz'); return true; }
+  const due = dueItems();
+  if (!due.length) return false;
+  const queue = await buildReviewQueue(due);
+  if (!queue.length) return false;
+  RUN = { kind: 'review', queue, i: 0, score: 0, of: 0, then: target, inSession: true };
+  go('#/review');
+  return true;
 }
 function turnItems(lesson) {
   const mcq = (lesson.check || []).map((q, i) => mcqItem(lesson.id, i, q, false));
@@ -1080,6 +1307,8 @@ function newWorked(skill) {
 async function openLesson(id) {
   const meta = lessonMeta(id);
   if (!meta || !meta.ready || isPaperItem(meta) || meta.kind === 'placement') { toast('That lesson is not ready yet.'); return go('#/today'); }
+  const fresh = !RUN || !((RUN.kind === 'lesson' && RUN.id === id) || RUN.kind === 'review-done');
+  if (fresh && !isDone(id) && (await preLesson(`#/lesson/${id}`))) return;
   const lesson = await getLesson(id);
   if (!RUN || RUN.kind !== 'lesson' || RUN.id !== id) {
     const carried = RUN && RUN.kind === 'review-done' ? RUN.review : null;
@@ -1266,10 +1495,11 @@ function renderDone(lesson) {
   const msg = !of ? 'Done.' : right === of ? 'All of them right. Excellent.' : right >= of - 1 ? 'Strong work.' : right >= of / 2 ? 'Good. The ones you missed come back in your reviews.' : 'That one was hard. What you missed comes back tomorrow, which is exactly how it sticks.';
   return `<div class="card feature" style="text-align:center">
       ${of ? `<div class="big-score">${right}/${of}</div><p class="muted">your turn</p>` : ''}
-      ${exOf ? `<p style="margin-top:8px"><b>${ex}/${exOf}</b> on paper${RUN.review ? ` · review ${RUN.review.score}/${RUN.review.of}` : ''}</p>` : RUN.review ? `<p style="margin-top:8px">Review ${RUN.review.score}/${RUN.review.of}</p>` : ''}
+      ${exOf ? `<p style="margin-top:8px"><b>${ex}/${exOf}</b> on paper${RUN.review ? ` · ${RUN.review.quiz ? 'weekly quiz' : 'review'} ${RUN.review.score}/${RUN.review.of}` : ''}</p>` : RUN.review ? `<p style="margin-top:8px">${RUN.review.quiz ? 'Weekly quiz' : 'Review'} ${RUN.review.score}/${RUN.review.of}</p>` : ''}
       <p style="margin-top:12px">${RUN.repeat ? 'Practice run done. Your saved scores have not changed.' : msg}</p>
       ${streakNote(RUN.streakBefore)}
     </div>
+    ${RUN.repeat ? '' : lockDoneLine()}
     ${unitDoneCards(lesson)}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>
     ${next && next.ready && !RUN.repeat ? `<p class="small muted" style="margin-top:14px;text-align:center">Next time: ${esc(next.title)}</p>` : ''}`;
@@ -1417,17 +1647,20 @@ function submitTwin() {
   if (!markGen(h, h.inst.ans.type === 'choice' ? h.pick : h.typed)) { if (h.nearly) CUR_RENDER(); return; }
   const ok = h.res.ok;
   updMiss(ui, { twin: ok });
-  if (!ok) { ui.moreOpen = true; updMiss(ui, { more: true }); }
+  if (!ok) { ui.moreOpen = true; updMiss(ui, { more: true }); missedTwin(ui); }
   CUR_RENDER();
 }
 
 /* ---------------- weekly quiz ---------------- */
 async function openQuiz() {
   if (!RUN || RUN.kind !== 'quiz') {
+    const then = RUN && RUN.kind === 'pre-quiz' ? RUN.then : null; // on the way to a new lesson
     const recent = lessonsSinceQuiz();
     const older = doneIds().filter((id) => { const m = lessonMeta(id); return !recent.includes(id) && m && (m.kind === 'lesson' || m.kind === 'catchup'); });
     const skillsOf = (ids) => [...new Set(ids.flatMap((id) => (lessonMeta(id) || {}).skills || []))].filter((k) => G.SK[k]);
-    const rs = shuffle(skillsOf(recent)), os = shuffle(skillsOf(older).filter((k) => !rs.includes(k)));
+    // older topics: the ones she has found hardest first (lowest review box, then fewest right), ties in a random order
+    const weak = (k) => { const it = S.items['g:' + k]; return it ? it.box + (it.seen ? it.right / it.seen : 1) : 3; };
+    const rs = shuffle(skillsOf(recent)), os = shuffle(skillsOf(older).filter((k) => !rs.includes(k))).sort((x, y) => weak(x) - weak(y));
     const pool = [];
     for (const id of recent.concat(older)) {
       const meta = lessonMeta(id);
@@ -1435,16 +1668,16 @@ async function openQuiz() {
       const l = await getLesson(id).catch(() => null);
       if (l) (l.check || []).forEach((q, i) => pool.push({ id, i, q, recent: recent.includes(id) }));
     }
-    const items = [], nOld = os.length ? 2 : 0, nMcq = Math.min(2, pool.filter((p) => p.recent).length);
+    const items = [], nOld = Math.min(4, os.length * 2), nMcq = Math.min(2, pool.filter((p) => p.recent).length);
     const seen = new Set();
     for (let k = 0; k < QUIZ_SIZE - nOld - nMcq && rs.length; k++) items.push(freshGen(rs[k % rs.length], seen));
     for (let k = 0; k < nOld; k++) items.push(freshGen(os[k % os.length], seen));
     const picked = shuffle(pool.filter((p) => p.recent)).slice(0, nMcq);
     picked.forEach((p) => items.push(mcqItem(p.id, p.i, p.q, true)));
     shuffle(pool.filter((p) => !picked.includes(p))).slice(0, Math.max(0, QUIZ_SIZE - items.length)).forEach((p) => items.push(mcqItem(p.id, p.i, p.q, true)));
-    if (!items.length) { toast('Do a few lessons first.'); return go('#/today'); }
+    if (!items.length) { if (then) { RUN = { kind: 'review-done', review: null }; return go(then); } toast('Do a few lessons first.'); return go('#/today'); }
     await Promise.all([...new Set(items.map((x) => x.lesson).filter((l) => l && (lessonMeta(l) || {}).ready))].map((l) => getLesson(l).catch(() => null)));
-    RUN = { kind: 'quiz', qs: shuffle(items), i: 0, lessons: recent };
+    RUN = { kind: 'quiz', qs: shuffle(items), i: 0, lessons: recent, then };
   }
   renderQuiz();
 }
@@ -1470,7 +1703,8 @@ function renderQuiz() {
           <details class="explain"><summary>See the working</summary>${stepsHTML(x.h.inst)}</details>${firstW[k] ? explainSimply(x.lesson, true) : ''}</li>`
         : `<li><div><b>${x.q}</b></div><div class="small" style="margin-top:4px">Answer: ${x.options[x.answer]}</div><div class="small muted" style="margin-top:4px">${x.why}</div>
           ${firstW[k] ? explainSimply(x.lesson, true) : ''}</li>`)).join('')}</ul></div>` : ''}
-      <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
+      ${r.then ? `<p style="margin-top:14px;text-align:center">Now for today's new lesson.</p><div class="step-nav"><button class="btn" data-action="quiz-continue">Carry on →</button></div>`
+        : '<div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>'}`;
     return;
   }
   CUR_Q = q.type === 'g' ? genQ(q.h.inst) : q; CUR_UI = q.ui || null; CUR_RENDER = renderQuiz;
@@ -1497,6 +1731,15 @@ function buildTest(meta) {
     return { skill, seed, h: { inst: G.make(skill, seed), typed: '' } };
   });
   const a = make(nc, Math.min(12, Math.max(8, nc.length)), 'a'), b = make(cs, Math.min(6, Math.max(4, cs.length)), 'b');
+  // from the second test on, three no-calculator questions on earlier months' topics (seeded on their own, so adding
+  // them changes nothing else in the test)
+  const idx = (COURSE.tests || []).findIndex((t) => t.id === meta.id);
+  if (idx > 0) {
+    const earlier = (COURSE.tests || []).slice(0, idx).flatMap((t) => testLessons(t)).filter((id) => (lessonMeta(id) || {}).ready);
+    const os = [...new Set(earlier.flatMap((id) => (lessonMeta(id) || {}).skills || []))].filter((k) => G.SK[k] && !G.SK[k].calc && !skills.includes(k));
+    const pick = seededShuffle(os, seededRand(hashSeed('older:' + meta.id))).slice(0, 3);
+    make(pick, pick.length, 'o').forEach((x) => { x.older = true; a.push(x); });
+  }
   const cands = [];
   lids.forEach((id) => ((LESSONS[id] || {}).paper || []).forEach((q, j) => cands.push({ id, j, q, r: rnd() })));
   cands.sort((x, y) => y.q.marks - x.q.marks || x.r - y.r);
@@ -1560,7 +1803,7 @@ function renderTest() {
   }
   if (r.stage === 'intro') {
     app().innerHTML = head + `<div class="card feature">
-        <ul class="small">${nA ? `<li><b>Section A, no calculator</b>: ${nA} questions, 1 mark each. Type each answer; working on paper.</li>` : ''}
+        <ul class="small">${nA ? `<li><b>Section A, no calculator</b>: ${nA} questions, 1 mark each${test.a.some((x) => x.older) ? `, ${test.a.filter((x) => x.older).length} of them on topics from earlier months` : ''}. Type each answer; working on paper.</li>` : ''}
           ${nB ? `<li><b>Section B, calculator allowed</b>: ${nB} questions, 1 mark each.</li>` : ''}
           ${nP ? `<li><b>On paper</b>: ${nP} longer question${nP === 1 ? '' : 's'} you write out in full, then mark yourself against the mark scheme. Each one says whether a calculator is allowed.</li>` : ''}</ul>
         <p class="small" style="margin-top:10px"><b>${test.marks} marks, about ${test.minutes} minutes.</b> Exam rules: no notes and no looking things up. Nothing is marked until the end, like the real thing.</p>
@@ -1572,7 +1815,7 @@ function renderTest() {
     const list = test[r.stage], x = list[r.i], inst = x.h.inst, choice = inst.ans.type === 'choice';
     const last = r.i + 1 === list.length, label = last ? (r.stage === 'a' && nB ? 'Go to Section B →' : nP ? 'Go to the paper questions →' : 'Finish →') : 'Next →';
     app().innerHTML = head + `<div class="step-label">${r.stage === 'a' ? 'Section A · no calculator' : 'Section B · calculator allowed'}</div>
-      <div class="q-count">Question ${(r.stage === 'a' ? 0 : nA) + r.i + 1} <span class="marks">[1]</span>${inst.ext ? ' <span class="badge ext">Extended</span>' : ''}</div>
+      <div class="q-count">Question ${(r.stage === 'a' ? 0 : nA) + r.i + 1} <span class="marks">[1]</span>${inst.ext ? ' <span class="badge ext">Extended</span>' : ''}${x.older ? ' <span class="badge older">Earlier topic</span>' : ''}</div>
       <div class="q-text">${M(inst.q)}</div>
       ${answerArea(x.h, 'tq-pick', { select: true, label })}
       <div class="step-nav">${r.i > 0 || (r.stage === 'b' && nA) ? '<button class="btn ghost" data-action="test-back">Back</button>' : ''}${choice ? `<button class="btn" data-action="test-next">${label}</button>` : ''}</div>
@@ -1764,6 +2007,7 @@ function progressHTML(st, parent) {
     ${testsCard(st, parent, p)}
     ${papersCard(st)}
     ${bookCard(st, parent)}
+    ${needsHelpCard(st, parent)}
     <div class="card"><h2>Worth another look</h2>${weak.length || stuck.length ? `<ul class="list">${weak.map((w) => `<li><span class="subj ${w.strand}"></span><span class="grow small"><b>${esc(w.title)}</b><br><span class="muted">${esc(w.why)}</span></span>${parent ? '' : `<a class="btn small ghost" href="#/lesson/${w.id}">Redo</a>`}</li>`).join('')}
       ${stuck.slice(0, 5).map((x) => `<li><span class="subj ${(lessonMeta(skillLesson(x.skill)) || {}).strand || ''}"></span><span class="grow small"><b>${esc(skillTitle(x.skill))}</b><br><span class="muted">keeps coming back in review: right ${x.right} of ${x.seen} times</span></span>${parent || !skillLesson(x.skill) ? '' : `<a class="btn small ghost" href="#/lesson/${skillLesson(x.skill)}">Redo</a>`}</li>`).join('')}</ul>` : '<p class="small muted">Nothing stands out yet.</p>'}</div>
     <div class="card"><h2>Recent sessions</h2>${sessions.length ? `<ul class="list">${sessions.map((x) => `<li><span class="when">${fmt(x.date).replace(/ \w+$/, '')}</span><span class="grow small">${esc((lessonMeta(x.lesson) || {}).title || x.lesson)}</span>
@@ -1773,7 +2017,7 @@ function progressHTML(st, parent) {
 function studyDaysCard(st, parent) {
   // the last four weeks as a calendar: shows the pattern behind the streak, including every day off
   const info = streakInfo(st), t = today(), who = parent ? (st.profile.name || 'Isla') : 'you';
-  const from = [st.profile.start || COURSE.start, [...info.days].sort()[0]].filter(Boolean).sort()[0];
+  const from = [planStart(st), [...info.days].sort()[0]].filter(Boolean).sort()[0];
   const weeks = Math.min(4, Math.max(1, Math.round((parseISO(weekStart(t)) - parseISO(weekStart(from))) / 604800000) + 1));
   const offs = recentDaysOff(st);
   return `<div class="card streak" style="margin-top:14px">
@@ -1781,7 +2025,7 @@ function studyDaysCard(st, parent) {
       ${streakWeeks(st, info, weeks)}
       <p class="legend tiny muted"><span><i class="sd done"></i>done</span><span><i class="sd missed"></i>missed</span><span><i class="sd off"></i>day off</span><span><i class="sd rest"></i>nothing planned</span></p>
       <p class="small" style="margin-top:10px">Days off in the last 4 weeks: <b>${offs.length}</b>${offs.length ? ` (${offs.map((d) => fmt(d)).join(', ')})` : ''}.</p>
-      ${parent ? `<p class="tiny muted" style="margin-top:6px">${esc(who)} marks a day off herself for ski days, races and trips. It moves the plan and does not break the streak.</p>` : ''}
+      ${parent ? `<p class="tiny muted" style="margin-top:6px">${lockOn() ? `${esc(who)} asks for days off in her app and you approve them in the laptop lock card above.` : `${esc(who)} marks a day off herself for ski days, races and trips.`} A day off moves the plan and does not break the streak.</p>` : ''}
     </div>`;
 }
 function testsCard(st, parent, p) {
@@ -1828,14 +2072,17 @@ function renderSettings() {
       : studentKey() ? `<p class="small">This phone is linked. Saving to the progress sheet switches on with the next app update, and everything you have done so far goes up then.</p>`
       : `<p class="small">Progress is only on this phone right now. Open the setup link you were sent to link it, so it is backed up and nothing is lost if the phone is.</p>`}
     </div>
-    <div class="card"><h2>Study days</h2><p class="small muted">The plan gives you one lesson on each of these days.</p>
+    ${lockOn() ? `<div class="card"><h2>Study days</h2><p class="small">Monday to Friday, from ${fmt(COURSE.start, true)}. While the laptop lock is on, the lock sets these, so your plan here and the lock always agree.</p></div>
+    <div class="card"><h2>Days off</h2>${offAskHTML()}
+      ${approvedOff().filter((d) => d >= addDays(today(), -14)).length ? `<p class="small" style="margin-top:10px">Approved by Dad: ${approvedOff().filter((d) => d >= addDays(today(), -14)).map((d) => fmt(d)).join(', ')}.</p>` : ''}</div>`
+    : `<div class="card"><h2>Study days</h2><p class="small muted">The plan gives you one lesson on each of these days.</p>
       <div class="toggle-days" style="margin-top:10px">${days.map((d) => `<button type="button" class="${S.profile.days.includes(d) ? 'on' : ''}" data-action="toggle-day" data-d="${d}">${DAYS[d]}</button>`).join('')}</div>
       <label class="lab small" for="start">Plan starts</label><input class="field" type="date" id="start" value="${esc(startDate())}" data-action-change="start">
     </div>
     <div class="card"><h2>Days off</h2><p class="small muted">Ski days, races and trips. The plan moves around them.</p>
       <div class="row" style="margin-top:8px"><input class="field" type="date" id="off-date" style="flex:1;margin-top:0"><button class="btn small" data-action="add-off">Add</button></div>
       ${offs.length ? `<ul class="list" style="margin-top:8px">${offs.map((d) => `<li><span class="grow small">${fmt(d, true)}</span><button class="link dim small" data-action="remove-off" data-d="${d}">Remove</button></li>`).join('')}</ul>` : ''}
-    </div>
+    </div>`}
     ${S.placement ? '<div class="card"><h2>Back to basics lessons</h2><p class="small">Chosen by your placement check. <a href="#/placement">See the answers or change them</a></p></div>' : ''}
     <div class="card"><h2>Your name</h2><input class="field" id="name" value="${esc(S.profile.name || '')}" data-action-change="name" autocomplete="off"></div>
     <div class="card"><h2>Put it on your home screen</h2><p class="small">In Chrome, tap the ⋮ menu, then <b>Install app</b> or <b>Add to Home screen</b>. It then opens like an app and works offline, even on the mountain.</p></div>
@@ -1845,9 +2092,49 @@ function renderSettings() {
 }
 
 /* ---------------- Parent page ---------------- */
-let parentTimer = null, parentData = null;
+let parentTimer = null, parentData = null, parentInputs = {}, offBusy = false;
+function parentLockCard(st) {
+  if (!lockOn()) return '';
+  const g = GATE, n = lockNow(), t = today(), who = esc(st.profile.name || 'Isla');
+  const asks = (st.offAsks || []).filter((a) => !a.cancelled && a.to >= addDays(t, -7) && askState(a) === 'waiting').sort((x, y) => (x.from < y.from ? -1 : 1));
+  const offs = Object.keys(g.off || {}).filter((d) => g.off[d] === true && d >= addDays(t, -14)).sort();
+  const head = n.before ? `Laptop lock starts ${fmt(g.from)}` : !n.known ? 'Laptop lock: not checked yet today' : n.shut ? 'Laptop locked' : 'Laptop open';
+  const line = (x) => (x.error ? `<li><b>${esc(x.name)}</b>: could not be checked (${esc(x.error)}). It does not lock her laptop while it cannot be read.</li>`
+    : `<li><b>${esc(x.name)}</b>: ${x.done} done, ${x.due} due by yesterday${x.behind ? `, <b>${x.behind} behind</b>` : ', up to date'}. ${x.leftTonight ? `${plural(x.leftTonight, 'more lesson')} today keeps tomorrow open.` : 'Tomorrow is covered.'}</li>`);
+  return `<div class="${lockClass()}"><div class="row between"><h2>${head}</h2>${n.known && !n.before ? `<span class="chip ${n.shut ? 'bad' : 'ok'}">${n.shut ? 'Locked' : 'Open'}</span>` : ''}</div>
+    <p class="small muted">From midnight, any weekday maths or science lesson not done by the end of its day locks ${who}'s laptop until she catches up. Her study apps, Google and WhatsApp always work.</p>
+    ${n.subs.length ? `<ul class="lock-lines small">${n.subs.map(line).join('')}</ul>` : ''}
+    ${g.live ? `<p class="small">NextDNS: ${g.live.blocked ? 'blocking' : 'open'}, checked ${ago(g.live.at)}.${n.hand ? ' <b>Changed by hand in NextDNS.</b> The lock leaves that alone until its own answer changes (at midnight, or when she catches up).' : ''}</p>` : ''}
+    ${g.error ? `<p class="small"><span class="chip warn">NextDNS problem</span> ${fmtTime(g.error.at)}: ${esc(g.error.msg)}. It tries again every 10 minutes.</p>` : ''}
+    <h3>Days off</h3>
+    ${asks.length ? `<ul class="list ask-list">${asks.map((a) => `<li><span class="grow small"><b>${rangeTxt(a)}</b>${a.why ? ` · ${esc(a.why)}` : ''}<br><span class="muted">asked ${fmt(a.date)}</span></span>
+      <span class="help-btns"><button class="btn small" data-action="off-approve" data-id="${a.id}" ${offBusy ? 'disabled' : ''}>Approve</button><button class="btn small ghost" data-action="off-decline" data-id="${a.id}" ${offBusy ? 'disabled' : ''}>Not this time</button></span></li>`).join('')}</ul>` : `<p class="small muted">No requests waiting. ${who} asks in her app; it shows here.</p>`}
+    <p class="small" style="margin-top:10px">Give days off yourself:</p>
+    <div class="row" style="gap:8px"><div style="flex:1"><label class="lab tiny" for="give-from">From</label><input class="field" type="date" id="give-from"></div>
+      <div style="flex:1"><label class="lab tiny" for="give-to">To (optional)</label><input class="field" type="date" id="give-to"></div></div>
+    <button class="btn small soft" style="margin-top:8px" data-action="off-give" ${offBusy ? 'disabled' : ''}>Give these days off</button>
+    ${offs.length ? `<p class="small" style="margin-top:10px">Approved:</p><ul class="list">${offs.map((d) => `<li><span class="grow small">${fmt(d, true)}</span><button class="link dim small" data-action="off-remove" data-d="${d}">Remove</button></li>`).join('')}</ul>` : ''}
+    <div class="row between lock-foot"><span class="tiny muted">Checked ${g.infoAt ? ago(g.infoAt) : 'not yet'}</span><button class="btn small soft" data-action="gate-check" ${gateBusy ? 'disabled' : ''}>${gateBusy ? 'Checking…' : 'Check now'}</button></div></div>`;
+}
+async function parentOff(days, ok, msg, undo, clear) {
+  if (offBusy) return;
+  offBusy = true; renderParent();
+  try {
+    const j = await api('POST', { k: parentKey(), a: 'off', days, ok });
+    if (!j.ok) throw new Error(j.error || 'not saved');
+    setGate(j.gate);
+    if (parentData) { parentData.gate = j.gate; localStorage.setItem(LS_PARENT_CACHE, JSON.stringify(parentData)); }
+    if (clear) parentInputs = {};
+    offBusy = false; renderParent();
+    toast(msg, undo);
+  } catch (e) {
+    offBusy = false; renderParent();
+    toast('Could not reach the progress sheet just now. Nothing changed. Try again.');
+  }
+}
 function renderParent() {
   document.body.classList.add('parent');
+  ['give-from', 'give-to'].forEach((id) => { const el = document.getElementById(id); if (el) parentInputs[id] = el.value; }); // kept across the 5-minute redraw
   if (!COURSE.api) {
     app().innerHTML = `<section class="hello"><h1>Isla's maths</h1><p class="sub">Parent view</p></section>
       <div class="card"><h2>Not connected yet</h2><p class="small">The progress sheet is not connected to the app yet. Once it is, Isla's progress shows here and this page keeps itself up to date.</p></div>`;
@@ -1864,14 +2151,17 @@ function renderParent() {
     <div class="card quiet small">${hasProgress(cached.state) ? `Last saved from ${esc(st.profile.name || 'Isla')}'s phone <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : 'Connected, but nothing from Isla\'s phone yet. Her progress appears here after her placement check or first lesson with the app linked.'}
       ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. Updates itself every few minutes.</span>`}
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
+    ${parentLockCard(st)}
     <div class="section">${hasProgress(cached.state) ? progressHTML(st, true) : ''}</div>`;
+  Object.entries(parentInputs).forEach(([id, v]) => { const el = document.getElementById(id); if (el && v) el.value = v; });
 }
 async function parentFetch(loud, again) {
   if (!COURSE.api) return renderParent();
   try {
     const j = await api('GET', { k: parentKey() });
     if (!j.ok) throw Object.assign(new Error(j.error || 'not allowed'), { refused: true });
-    parentData = { state: j.state, syncedAt: j.syncedAt, fetchedAt: Date.now() };
+    parentData = { state: j.state, syncedAt: j.syncedAt, fetchedAt: Date.now(), gate: j.gate };
+    setGate(j.gate);
     localStorage.setItem(LS_PARENT_CACHE, JSON.stringify(parentData));
     if (loud) toast('Up to date.');
   } catch (e) {
@@ -1890,6 +2180,53 @@ document.addEventListener('click', guard((ev) => {
   if (a === 'kp') return kpPress(el.dataset.k);
   if (a === 'kp-go') { if (KP) return KP.submit(); return; }
   if (a === 'start-session') return startSession();
+  if (a === 'gate-check') return refreshGate(true);
+  if (a === 'ask-off') {
+    const from = (document.getElementById('ask-from') || {}).value, to0 = (document.getElementById('ask-to') || {}).value;
+    const why = ((document.getElementById('ask-why') || {}).value || '').trim().slice(0, 80);
+    if (!from) return toast('Pick the day first.');
+    if (to0 && to0 < from) return toast('The last day is before the first one.');
+    const to = to0 || from;
+    if (from < addDays(today(), -7)) return toast('That is more than a week ago. Talk to Dad about that one.');
+    if (to > addDays(from, 30)) return toast('That is more than a month. Talk to Dad about a long trip.');
+    if (!weekdaysIn(from, to).length) return toast('Those are weekend days: no lessons are due then anyway.');
+    (S.offAsks = S.offAsks || []).push({ id: uid(), t: Date.now(), date: today(), from, to, why });
+    save(); route();
+    return toast('Sent to Dad. Message him on WhatsApp too, so he knows to look.');
+  }
+  if (a === 'ask-cancel') {
+    const x = (S.offAsks || []).find((y) => y.id === el.dataset.id);
+    if (!x) return;
+    x.cancelled = true; save(); route();
+    return toast('Request cancelled.', { label: 'Undo', fn: () => { x.cancelled = false; save(); route(); } });
+  }
+  if (a === 'help-sorted') {
+    const h = (S.help || []).find((y) => y.id === el.dataset.id);
+    if (!h) return;
+    h.done = today(); h.how = 'tapped Sorted'; save(); route();
+    return toast('Off the list. It still comes back in your reviews.', { label: 'Undo', fn: () => { delete h.done; delete h.how; save(); route(); } });
+  }
+  if (MODE === 'parent' && a.startsWith('off-')) {
+    const st = (parentData && parentData.state) || {};
+    if (a === 'off-approve' || a === 'off-decline') {
+      const x = (st.offAsks || []).find((y) => y.id === el.dataset.id);
+      if (!x) return;
+      const yes = a === 'off-approve';
+      return parentOff(weekdaysIn(x.from, x.to), yes, yes ? `Approved: ${rangeTxt(x)}. The lock counts it straight away.` : 'Saved: not this time. She sees that in her app.');
+    }
+    if (a === 'off-give') {
+      const from = (document.getElementById('give-from') || {}).value, to0 = (document.getElementById('give-to') || {}).value;
+      if (!from) return toast('Pick the first day.');
+      if (to0 && to0 < from) return toast('The last day is before the first one.');
+      const days = weekdaysIn(from, to0 || from);
+      if (!days.length) return toast('Those are weekend days: nothing is due then anyway.');
+      return parentOff(days, true, `Given: ${plural(days.length, 'weekday')} off.`, null, true);
+    }
+    if (a === 'off-remove') {
+      const d = el.dataset.d;
+      return parentOff([d], null, `${fmt(d)} is a study day again.`, { label: 'Undo', fn: () => parentOff([d], true, `${fmt(d)} is a day off again.`) });
+    }
+  }
   if (a === 'day-off') {
     const t = today();
     S.profile.daysOff = (S.profile.daysOff || []).concat(t); save(); renderToday();
@@ -1922,7 +2259,7 @@ document.addEventListener('click', guard((ev) => {
       if (q.twin.gen) { ui.tw.pick = k; return submitTwin(); }
       const ok = k === q.twin.answer;
       ui.twinPick = k; updMiss(ui, { twin: ok });
-      if (!ok) { if (q.more) { ui.moreOpen = true; updMiss(ui, { more: true }); } else { ui.simpleOpen = true; updMiss(ui, { simple: true }); } }
+      if (!ok) { if (q.more) { ui.moreOpen = true; updMiss(ui, { more: true }); } else { ui.simpleOpen = true; updMiss(ui, { simple: true }); } missedTwin(ui); }
       return CUR_RENDER();
     }
     if (a === 'm-own') { ui.ownOpen = true; CUR_RENDER(); const ta = document.getElementById('own-text'); if (ta) ta.focus(); return; }
@@ -2021,6 +2358,11 @@ document.addEventListener('click', guard((ev) => {
     if (a === 'review-continue') { const then = RUN.then; RUN = { kind: 'review-done', review: { score: RUN.score, of: RUN.of } }; return go(then); }
   }
   if (RUN && RUN.kind === 'quiz' && a === 'quiz-next') { closeUi((RUN.qs[RUN.i] || {}).ui); RUN.i++; window.scrollTo(0, 0); return renderQuiz(); }
+  if (RUN && RUN.kind === 'quiz' && a === 'quiz-continue' && RUN.then) {
+    const then = RUN.then;
+    RUN = { kind: 'review-done', review: { score: RUN.qs.filter(itemRight).length, of: RUN.qs.length, quiz: true } };
+    return go(then);
+  }
   if (RUN && RUN.kind === 'test' && (a.startsWith('test-') || a === 'tq-pick')) {
     const r = RUN, test = r.test;
     const keepTicks = () => { const t = []; document.querySelectorAll('input[data-tpoint]:checked').forEach((cb) => t.push(Number(cb.dataset.tpoint))); r.ticks[r.j] = t; };
@@ -2137,6 +2479,7 @@ function readHashKeys() {
 }
 async function boot() {
   readHashKeys();
+  loadGate();
   const joined = sessionStorage.getItem(SS_LINKED);
   sessionStorage.removeItem(SS_LINKED);
   COURSE = await loadJSON('course.json');
@@ -2157,6 +2500,7 @@ async function boot() {
   route();
   paintSyncPill();
   if (joined === 'join') toast('This phone is linked. Progress will be saved to the sheet.');
+  setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine && lockOn() && pageNow() === 'today') refreshGate(false); }, 5 * 60000);
   await pullAndMerge();
 }
 if ('serviceWorker' in navigator) {

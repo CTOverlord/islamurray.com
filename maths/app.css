@@ -370,3 +370,23 @@ sup { line-height: 0; white-space: nowrap; } /* a power never makes its line tal
 .science-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .unit-row { font-size: .75rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); padding-top: 10px !important; border: 0 !important; }
 .book-line { margin: -6px 0 12px; }
+
+/* ---------- the laptop lock (Today, Settings and the parent view) ---------- */
+.card.lock { border-width: 2px; }
+.card.lock.locked { border-color: var(--bad); background: color-mix(in srgb, var(--bad-soft) 55%, var(--panel)); }
+.card.lock.open { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.card.lock h2 { font-size: 1.05rem; }
+.lock-lines { margin: 8px 0 0; padding-left: 1.1rem; }
+.lock-lines li.behind b { color: var(--bad); }
+.lock-lines li.done { color: var(--dim); }
+.lock-foot { margin-top: 10px; }
+.lock-foot .row { gap: 6px; }
+.ask-off { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ask-off summary { cursor: pointer; }
+.ask-list { margin-top: 8px; }
+.help-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.card.needs-help { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.badge.older { background: var(--f-yellow); color: var(--ink); }
+.needs-help .list li, .ask-list li { flex-wrap: wrap; }
+.needs-help .list .grow, .ask-list .grow { min-width: 62%; }
+.help-btns { margin-left: auto; }
