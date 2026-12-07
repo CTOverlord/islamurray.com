@@ -2,18 +2,22 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261203-184207';
+const VERSION = '20261208-121331';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
 const LS_SYNC = 'isla-science-sync';
 const LS_PARENT_CACHE = 'isla-science-parent-cache';
 const LS_TEST = 'isla-science-test-draft'; // a monthly test in progress, so closing the app loses nothing
+const LS_GATE = 'isla-maths-gate'; // the laptop lock as the maths sheet last reported it (same site: the maths app writes it, and so does this one)
+const LS_MATHS_KEY = 'isla-maths-key'; // the maths app's link on this device, used only to ask the maths sheet about the lock
+const LS_MATHS_PARENT = 'isla-maths-parent';
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until an item comes back, by box
 const REVIEW_LIMIT = 8;
 const QUIZ_SIZE = 10;
+const QUIZ_OLDER = 4; // weekly quiz questions from older lessons, the ones she finds hardest first
 
-let COURSE = null, S = null, MODE = 'student', RUN = null, CHECKUPS = null;
+let COURSE = null, S = null, MODE = 'student', RUN = null, CHECKUPS = null, GATE = null;
 const LESSONS = {}, TESTS = {};
 let hadController = false, updateWaiting = false;
 
@@ -37,6 +41,7 @@ const ago = (ts) => {
   const d = Math.round(h / 24); return `${d} day${d === 1 ? '' : 's'} ago`;
 };
 const pct = (a, b) => (b ? Math.round((100 * a) / b) : null);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 function shuffle(a) { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
@@ -94,7 +99,8 @@ function blankState() {
   return { v: 1, created: Date.now(), updatedAt: 0,
     profile: { name: 'Isla', start: null, days: [1, 2, 3, 4, 5], daysOff: [] },
     lessons: {}, items: {}, sessions: [], quizzes: [], checkups: {}, flags: [],
-    misses: [], followups: [], opens: [] }; // what she does after a miss, how it went next time, simulations opened
+    misses: [], followups: [], opens: [], // what she does after a miss, how it went next time, simulations opened
+    help: [] }; // the Needs help list: things missed more than once
 }
 function loadState() {
   try {
@@ -113,11 +119,31 @@ const syncMeta = () => { try { return JSON.parse(localStorage.getItem(LS_SYNC)) 
 const setSyncMeta = (m) => { localStorage.setItem(LS_SYNC, JSON.stringify(Object.assign(syncMeta(), m))); paintSyncPill(); };
 const hasProgress = (s) => s && (Object.keys(s.lessons || {}).length || Object.keys(s.checkups || {}).length || (s.sessions || []).length);
 
+/* ---------------- the laptop lock ----------------
+   Andrew's rule (8 December 2026): Isla has all day to do each weekday's maths lesson and science lesson. From
+   midnight, if any lesson up to yesterday is still not done in either subject, her laptop loses nearly all of the
+   internet until she catches up; these apps, Google and WhatsApp keep working. The maths sheet script works it out
+   (reading this app's sheet for science) and switches NextDNS. This app only shows it: it reads what the maths app
+   last heard (same site), and asks the maths sheet again itself when this device has the maths link. While the lock
+   is on, the plan here follows the lock's own rules: Monday to Friday from the course start, less the days off Dad
+   approves (she asks in the maths app), so the plan, the streak and the lock always agree. */
+function loadGate() { try { GATE = JSON.parse(localStorage.getItem(LS_GATE)); } catch (e) { GATE = null; } }
+function setGate(g) {
+  if (g === undefined) return; // an answer without the lock in it says nothing about it
+  GATE = g ? Object.assign({}, g, { got: Date.now() }) : null;
+  try { if (GATE) localStorage.setItem(LS_GATE, JSON.stringify(GATE)); else localStorage.removeItem(LS_GATE); } catch (e) { /* kept in memory */ }
+}
+const lockOn = () => !!(GATE && GATE.on);
+const approvedOff = () => (lockOn() ? Object.keys(GATE.off || {}).filter((d) => GATE.off[d] === true).sort() : []);
+const planStart = (st = S) => (lockOn() ? COURSE.start : st.profile.start || COURSE.start);
+const planDays = (st = S) => (lockOn() ? [1, 2, 3, 4, 5] : st.profile.days);
+const planOff = (st = S) => (lockOn() ? approvedOff() : st.profile.daysOff || []);
+
 /* ---------------- schedule ---------------- */
-const startDate = () => (S.profile.start || COURSE.start);
+const startDate = () => planStart();
 const breakOn = (d) => (COURSE.breaks || []).find((b) => d >= b.from && d <= b.to);
 function isStudyDay(d, st = S) {
-  return st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d) && !(st.profile.daysOff || []).includes(d);
+  return planDays(st).includes(parseISO(d).getDay()) && !breakOn(d) && !planOff(st).includes(d);
 }
 function studyDaysBetween(from, to, st = S) {
   let n = 0;
@@ -126,18 +152,26 @@ function studyDaysBetween(from, to, st = S) {
 }
 const doneIds = (st = S) => Object.keys(st.lessons).filter((id) => st.lessons[id].done);
 const lessonDoneOn = (d, st = S) => (st.sessions || []).some((x) => x.date === d && x.kind === 'lesson');
+// lessons she can be asked for: every lesson up to the first one still being written, plus any done past it (as the lock counts)
+function canDoCount(st = S) {
+  const isDone = (l) => !!(st.lessons[l.id] && st.lessons[l.id].done);
+  const stop = COURSE.lessons.findIndex((l) => !l.ready && !isDone(l));
+  return COURSE.lessons.filter((l, i) => isDone(l) || stop < 0 || i < stop).length;
+}
+// lessons due by the end of a day: one per study day from the plan start, never more than are written
+const dueBy = (day, st = S) => (day < planStart(st) ? 0 : Math.min(studyDaysBetween(planStart(st), day, st), canDoCount(st)));
 function status(st = S) {
-  const t = today(), start = st.profile.start || COURSE.start;
+  const t = today(), start = planStart(st);
   const done = doneIds(st).length;
   const todayStudy = t >= start && isStudyDay(t, st);
   const todayDone = lessonDoneOn(t, st);
   const upTo = todayStudy && !todayDone ? addDays(t, -1) : t;
-  const expected = upTo < start ? 0 : studyDaysBetween(start, upTo, st);
+  const expected = dueBy(upTo, st);
   return { done, expected, diff: done - expected, todayStudy, todayDone, before: t < start };
 }
 function statusChip(st = S) {
   const s = status(st);
-  if (s.before) return `<span class="chip acc">Starts ${fmt(st.profile.start || COURSE.start)}</span>`;
+  if (s.before) return `<span class="chip acc">Starts ${fmt(planStart(st))}</span>`;
   if (s.diff === 0) return '<span class="chip ok">On track</span>';
   if (s.diff > 0) return `<span class="chip ok">${s.diff} ahead</span>`;
   return `<span class="chip ${s.diff <= -3 ? 'bad' : 'warn'}">${-s.diff} behind</span>`;
@@ -146,7 +180,7 @@ function nextLesson(st = S) { return COURSE.lessons.find((l) => !(st.lessons[l.i
 function projection(st = S) {
   // walk forward through study days, one lesson each, from today (or the start date)
   const remaining = COURSE.lessons.filter((l) => !(st.lessons[l.id] && st.lessons[l.id].done));
-  const t = today(), start = st.profile.start || COURSE.start;
+  const t = today(), start = planStart(st);
   let d = t < start ? start : t;
   if (lessonDoneOn(t, st) && d === t) d = addDays(d, 1);
   const dates = {};
@@ -165,7 +199,7 @@ function projection(st = S) {
    adds a bonus day. Worked out from her history each time, so it is the same on every device. */
 const STREAK_MILESTONES = { 5: 'The habit is forming.', 10: 'Double figures.', 15: '', 20: 'This is a real habit now.', 25: '', 30: '', 40: '', 50: 'That is serious consistency.', 60: '', 75: '', 100: 'One hundred. That is how exams get won.', 125: '', 150: '' };
 const STREAK_RULES = 'A day counts when you do a new lesson or a monthly test. Weekends, days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
-const plannedDay = (d, st = S) => d >= (st.profile.start || COURSE.start) && isStudyDay(d, st);
+const plannedDay = (d, st = S) => d >= planStart(st) && isStudyDay(d, st);
 const lessonWaiting = (st = S) => { const n = nextLesson(st); return !!(n && n.ready); };
 function streakDays(st = S) {
   const days = new Set();
@@ -188,13 +222,13 @@ const streak = (st = S) => streakInfo(st).now;
 const nextMilestone = (n) => Object.keys(STREAK_MILESTONES).map(Number).find((m) => m > n);
 function recentDaysOff(st = S) {
   const t = today(), from = addDays(t, -27);
-  return (st.profile.daysOff || []).filter((d) => d >= from && d <= t && st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d)).sort();
+  return planOff(st).filter((d) => d >= from && d <= t && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)).sort();
 }
 const flame = (n) => `<svg class="flame${n ? '' : ' cold'}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 1.5C12.8 4.6 15.6 6.6 17.3 9.3c1.8 2.8 2.1 6.6.1 9.4-1.9 2.8-5.7 3.9-8.8 2.6C5.4 20 3.6 16.4 4.5 13c.5-2 1.9-3.6 3.3-5 .1 1.6.8 3 2 3.7C9.5 8 10.4 4.4 12 1.5z"/><path class="i" d="M12.3 11.2c1.3 1.5 2.9 3 2.8 5.2-.1 2.2-1.9 3.8-3.9 3.6-2-.2-3.3-2.2-2.8-4.1.3-1.1 1.1-2 1.8-2.8.2.8.7 1.5 1.4 1.8-.4-1.3-.1-2.6.7-3.7z"/></svg>`;
 const DAY_WORDS = { done: 'done', off: 'day off', rest: 'no session planned', todo: 'to do today', missed: 'missed', plan: 'planned' };
 function dayState(d, st, info, t) {
   if (info.days.has(d)) return 'done';
-  if ((st.profile.daysOff || []).includes(d) && st.profile.days.includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
+  if (planOff(st).includes(d) && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
   if (!plannedDay(d, st)) return 'rest';
   if (d === t) return 'todo';
   return d < t ? 'missed' : 'plan';
@@ -212,7 +246,7 @@ function streakWeeks(st, info, weeks) {
 function streakMessage(info, st = S) {
   const s = status(st), what = lessonWaiting(st) ? 'lesson' : 'review', nx = nextMilestone(info.now);
   if (info.today) return info.now === 1 ? 'Day one done. Your next study day makes it two.' : `Today counts.${nx ? ` ${nx - info.now} more to reach ${nx}.` : ''}`;
-  if (s.before && !info.now) return `Your plan starts ${fmt(st.profile.start || COURSE.start)}. A lesson before then starts your streak early.`;
+  if (s.before && !info.now) return `Your plan starts ${fmt(planStart(st))}. A lesson before then starts your streak early.`;
   if (info.todayPlanned) return info.now ? `Do today's ${what} to make it ${info.now + 1}.` : info.best ? `Start a new run today. Your best is ${info.best}.` : `Do today's ${what} to start your streak.`;
   return info.now ? `No session planned today, so your streak is safe. A ${what} today adds a bonus day.` : `No session planned today. A ${what} today starts your streak.`;
 }
@@ -239,7 +273,7 @@ function streakNote(before) {
 function weekCount(st = S) {
   const ws = weekStart(today());
   const we = addDays(ws, 6);
-  const start = st.profile.start || COURSE.start;
+  const start = planStart(st);
   const done = (st.sessions || []).filter((x) => x.kind === 'lesson' && x.date >= ws && x.date <= we).length;
   const planned = we < start ? 0 : studyDaysBetween(ws < start ? start : ws, we, st);
   return { done, planned };
@@ -315,6 +349,7 @@ function mergeStates(a, b) {
   base.misses = union(base.misses, other.misses);
   base.followups = union(base.followups, other.followups);
   base.opens = union(base.opens, other.opens);
+  base.help = union(base.help, other.help);
   for (const [k, c] of Object.entries(other.checkups || {})) if (!base.checkups[k] || (c.t || 0) > (base.checkups[k].t || 0)) base.checkups[k] = c;
   base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return base;
@@ -340,6 +375,7 @@ async function syncNow(opts = {}) {
       S = mergeStates(S, j.state); save(false); syncAgain = true;
     } else if (S.updatedAt === sentAt) {
       setSyncMeta({ lastOk: Date.now(), dirtySince: 0, error: '' });
+      if (gateNeedsScience()) refreshGate(false); // a lesson just reached the sheet: the lock can look again now, not in 10 minutes
     } else {
       setSyncMeta({ lastOk: Date.now(), error: '' }); syncAgain = true; // changed while saving: send again
     }
@@ -407,7 +443,7 @@ function buildSummary(st) {
   const s = status(st), sc = scoreStats(st), p = projection(st), wk = weekCount(st), subj = bySubject(st);
   const si = streakInfo(st), offs = recentDaysOff(st), hs = helpStats(st), lv = levelStats(st);
   const last = (st.sessions || []).filter((x) => x.kind === 'lesson').slice(-1)[0];
-  const onPlan = s.before ? `Starts ${fmt(st.profile.start || COURSE.start, true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} lessons ahead` : `${-s.diff} lessons behind`;
+  const onPlan = s.before ? `Starts ${fmt(planStart(st), true)}` : s.diff === 0 ? 'On track' : s.diff > 0 ? `${s.diff} lessons ahead` : `${-s.diff} lessons behind`;
   const quiz = weekQuizzes(st).slice(-1)[0];
   const mt = monthTests(st).slice(-1)[0], due = testDue(st), nt = nextTest(st), ntDate = nt && !due ? testDate(nt, st, p) : null;
   const summary = [
@@ -430,6 +466,8 @@ function buildSummary(st) {
     ['Physics lessons', `${subj.Physics.done} of ${subj.Physics.total}`],
     ['Last lesson', last ? `${fmt(last.date)}: ${last.lesson} ${(lessonMeta(last.lesson) || {}).title || ''}` : '-'],
     ['Confusing bits flagged', String((st.flags || []).length)],
+    // Andrew (8 Dec 2026): when she does not understand something, she is told to ask for help
+    ['Needs help (missed more than once)', openHelp(st).length ? openHelp(st).map((h) => `${h.q} (${(lessonMeta(h.lesson) || {}).title || h.lesson}, since ${fmt(h.date)})`).join('; ') : 'Nothing open'],
     // what she does after a wrong answer, and whether that question was right the next time it came up on a later day
     ...hs.rows.map((r) => [`After a miss: ${r.label.toLowerCase()}`, r.n ? `${r.n} time${r.n === 1 ? '' : 's'}; right next time ${nextTimeTxt(r)}` : '-']),
     ['Questions like it, right first go', hs.twinOf ? `${hs.twinRight} of ${hs.twinOf}` : '-'],
@@ -465,6 +503,7 @@ function route() {
   const [page, arg] = parts;
   document.body.classList.toggle('in-run', ['lesson', 'review', 'quiz', 'checkup', 'test'].includes(page));
   window.scrollTo(0, 0);
+  loadGate(); // the maths app may have heard something newer about the lock
   if (MODE === 'parent') return renderParent();
   if (updateWaiting && ['today', 'plan', 'progress', 'settings', ''].includes(page)) { location.reload(); return; }
   if (!['lesson', 'review', 'quiz', 'checkup', 'test'].includes(page)) RUN = null;
@@ -484,6 +523,7 @@ const go = (hash) => { if (location.hash === hash) route(); else location.hash =
 
 /* ---------------- Today ---------------- */
 function renderToday() {
+  loadGate(); // the maths app may have heard something newer about the lock
   const t = today(), due = dueCount();
   // a study day with nothing to do (no new lesson written yet and no review due) still counts, so the streak never breaks for that
   const si0 = streakInfo();
@@ -509,7 +549,7 @@ function renderToday() {
     const planned = s.todayStudy;
     const head = s.before ? `Your plan starts ${fmt(startDate())}` : br ? `${esc(br.label)}: nothing due` : planned ? 'Today' : 'No session planned today';
     const note = s.before ? 'You can start early. Anything you do now puts you ahead.' : br ? 'Enjoy the break. A lesson now just puts you ahead.' : planned ? '' : 'You can still do one now to get ahead.';
-    const rev = Math.min(dueCount(), REVIEW_LIMIT);
+    const rev = Math.min(dueCount(), REVIEW_LIMIT), quiz = quizReady();
     main = `<div class="card feature">
       <div class="step-label">${head}</div>
       <h2><span class="subj ${next.subject}"></span> ${esc(next.title)}</h2>
@@ -517,12 +557,13 @@ function renderToday() {
       ${(next.book || []).filter((r) => !r.extra).length ? `<p class="tiny muted" style="margin-top:4px">In your book: ${(next.book || []).filter((r) => !r.extra).map((r) => `${esc(r.title)}, ${pagesTxt(r)}`).join(', and ')}</p>` : ''}
       ${note ? `<p class="small" style="margin-top:8px">${note}</p>` : ''}
       <ol class="small" style="margin-top:10px">
-        ${rev ? `<li>Review: ${rev} questions on earlier lessons (about ${Math.max(2, Math.round(rev * 0.4))} minutes)</li>` : ''}
+        ${quiz ? `<li>Weekly quiz: ${QUIZ_SIZE} questions on your last few lessons and the older ones you have found harder (about 8 minutes)</li>`
+          : rev ? `<li>Review: ${rev} questions on earlier lessons (about ${Math.max(2, Math.round(rev * 0.4))} minutes)</li>` : ''}
         <li>New lesson: Plain English, Exam level, In depth</li>
         <li>Five quick questions and one exam question</li>
       </ol>
       <button class="btn full" style="margin-top:14px" data-action="start-session">Start ${planned || s.before ? "today's session" : 'a lesson'}</button>
-      ${planned ? `<div class="row between" style="margin-top:6px"><button class="link dim small" data-action="day-off">Taking today off (ski day or trip)</button></div>` : ''}
+      ${planned && !lockOn() ? `<div class="row between" style="margin-top:6px"><button class="link dim small" data-action="day-off">Taking today off (ski day or trip)</button></div>` : ''}
     </div>`;
   }
   const checkCard = cuDone.length < 3 ? `<div class="card">
@@ -545,20 +586,146 @@ function renderToday() {
   }
   const sinceQuiz = lessonsSinceQuiz();
   // while a monthly test is waiting it stands in for the weekly quiz, so there are never two tests at once
-  const quizCard = !tdue && sinceQuiz.length >= 5 ? `<div class="card"><h2>Weekly quiz ready</h2>
-      <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons and a few older ones. About 8 minutes.</p>
+  const quizCard = quizReady() ? `<div class="card"><h2>Weekly quiz ready</h2>
+      <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons, plus older topics you have found harder. About 8 minutes. It comes before your next new lesson.</p>
       <a class="btn soft small" style="margin-top:12px" href="#/quiz">Start the quiz</a></div>` : '';
   const p = projection(), wk = weekCount();
   app().innerHTML = `
     <section class="hello"><h1>Kia ora, ${esc(S.profile.name || 'Isla')}</h1>
       <p class="sub">${fmt(t)} ${statusChip()}</p></section>
+    ${lockCard()}
     ${streakCard()}
-    ${main}${checkCard}${testCard}${quizCard}
+    ${main}${helpTodayCard()}${checkCard}${testCard}${quizCard}
     <div class="kpis section">
       <div class="kpi"><b>${s.done}</b><span>of ${COURSE.lessons.length} lessons</span></div>
       <div class="kpi"><b>${wk.done}${wk.planned ? '/' + wk.planned : ''}</b><span>this week</span></div>
       <div class="kpi"><b>${p.finish ? fmt(p.finish).replace(/^\w+ /, '') : '-'}</b><span>finish at this pace</span></div>
     </div>`;
+  paintedOff = approvedOff().join(',');
+  // the lock card catches up by itself; with no lock heard of yet, ask once per opening (the lock may have just been switched on)
+  if (navigator.onLine && (lockOn() ? Date.now() - (GATE.got || 0) > 5 * 60000 : !gateAsked)) { gateAsked = true; refreshGate(false); }
+}
+const quizReady = () => !testDue() && lessonsSinceQuiz().length >= 5;
+
+/* ---------------- the lock card ----------------
+   What the maths sheet last said about the laptop lock, how old that is, and what keeps tomorrow open. It catches
+   up by itself: after a science lesson reaches the sheet, every 5 minutes while Today is open, and when the app comes
+   back to the front. Asking the sheet needs the maths link on this device; without it, it shows what the maths app
+   last heard. Days off are asked for in the maths app, where Dad approves them. */
+let gateBusy = false, gateRetry = null, gateTries = { n: 0, done: -1 }, gateAsked = false;
+const mathsKey = () => localStorage.getItem(MODE === 'parent' ? LS_MATHS_PARENT : LS_MATHS_KEY);
+const pageNow = () => (location.hash || '#/today').replace(/^#\/?/, '').split('/')[0] || 'today';
+const gateSci = () => (lockOn() && GATE.info ? (GATE.info.subjects || []).find((x) => x.id === 'science') : null);
+// the lock last heard fewer science lessons than this device has done, or heard nothing today
+const gateNeedsScience = () => lockOn() && (GATE.today !== today() || (gateSci() && !gateSci().error && (gateSci().done || 0) < doneIds().length));
+async function refreshGate(loud) {
+  if (!COURSE || !COURSE.mathsApi || !mathsKey() || gateBusy) return;
+  gateBusy = true; paintLock();
+  try {
+    if (MODE === 'student' && syncMeta().dirtySince) await syncNow(); // the maths sheet reads science from this app's sheet, so that goes first
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000);
+    const r = await fetch(`${COURSE.mathsApi}?a=gate&k=${encodeURIComponent(mathsKey())}`, { cache: 'no-store', signal: ctl.signal });
+    clearTimeout(timer);
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'no answer');
+    setGate(j.gate);
+    if (loud) toast(!lockOn() ? 'The lock is not switched on.' : GATE.open === false ? 'Checked: still locked. See what is left below.' : 'Checked: your laptop is open.');
+    // the sheet looks afresh at most once a minute: if it has not seen today's lesson yet, ask once or twice more
+    if (MODE === 'student' && gateNeedsScience()) {
+      const d = doneIds().length;
+      if (gateTries.done !== d) gateTries = { n: 0, done: d };
+      if (gateTries.n++ < 2) { clearTimeout(gateRetry); gateRetry = setTimeout(() => refreshGate(false), 65000); }
+    }
+  } catch (e) {
+    if (loud) toast('Could not reach the maths sheet just now. Try again in a minute.');
+  }
+  gateBusy = false;
+  paintLock();
+}
+let paintedOff = ''; // the approved days off Today was drawn with
+function paintLock() {
+  if (MODE === 'parent') return renderParent();
+  const el = document.getElementById('lock-status'), offNow = approvedOff().join(',');
+  if (el && lockOn() && offNow === paintedOff) { el.innerHTML = lockStatusHTML(); el.closest('.lock').className = lockClass(); }
+  else if (pageNow() === 'today' && (!!el !== lockOn() || offNow !== paintedOff)) renderToday(); // switched on or off, or a day off approved: redraw Today
+}
+function lockNow() {
+  const g = GATE, t = today(), info = g.info || {};
+  const before = !!(g.from && t < g.from);
+  const known = g.today === t && info.day === t;
+  const locked = !before && known && (g.open === false || (g.open == null && info.open === false));
+  const live = g.live && g.live.at && Date.now() - g.live.at < 30 * 60000 ? g.live.blocked : null;
+  const hand = known && !before && g.open != null && live !== null && live === g.open; // NextDNS differs from the lock's answer
+  // shut: what her laptop actually has now (a change Dad makes by hand in NextDNS wins until the answer next changes)
+  return { before, known, locked, shut: hand ? live : locked, live, hand, subs: (known ? info.subjects : []) || [] };
+}
+const lockClass = () => { const n = lockNow(); return `card lock ${n.before || !n.known ? '' : n.shut ? 'locked' : 'open'}`; };
+function sciRow(s) {
+  // science as this device has it right now, which can be newer than the lock's last look (never less than the lock saw)
+  if (s.id !== 'science' || s.error || MODE !== 'student') return s;
+  const t = today(), done = Math.max(doneIds().length, s.done || 0), due = dueBy(addDays(t, -1)), tonight = dueBy(t);
+  return Object.assign({}, s, { done, behind: Math.max(0, due - done), leftTonight: Math.max(0, tonight - done) });
+}
+function lockLine(s) {
+  const what = s.id === 'science' ? 'science' : 'maths';
+  if (s.error) return `<li><b>${esc(s.name)}</b>: could not be checked just now, so it does not count against you. <span class="muted">${esc(s.error)}</span></li>`;
+  if (s.behind) return `<li class="behind"><b>${esc(s.name)}</b>: ${plural(s.behind, 'lesson')} to catch up${s.leftTonight > s.behind ? `, then today's ${what} lesson` : ''}</li>`;
+  if (s.leftTonight) return `<li><b>${esc(s.name)}</b>: ${s.leftTonight === 1 ? `today's ${what} lesson` : `${s.leftTonight} lessons`} still to do</li>`;
+  return `<li class="done"><b>${esc(s.name)}</b>: ${s.today ? 'done for today' : 'nothing due today'} ✓</li>`;
+}
+function lockStatusHTML() {
+  const g = GATE, n = lockNow(), subs = n.subs.map(sciRow);
+  const left = subs.filter((s) => !s.error).reduce((a, s) => a + (s.leftTonight || 0), 0);
+  const studyToday = subs.some((s) => s.today), mathsLeft = subs.some((s) => s.id === 'maths' && (s.behind || s.leftTonight));
+  const caughtUp = n.shut && !subs.some((s) => s.behind); // her science is in, the lock has not looked again yet
+  let head, body = '';
+  if (n.before) {
+    head = `The laptop lock starts ${fmt(g.from)}`;
+    body = "From then, each weekday's maths and science lesson needs doing by midnight. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
+  } else if (!n.known) {
+    head = 'Laptop lock'; body = gateBusy ? 'Checking today…' : 'Not checked yet today.';
+  } else if (n.shut) {
+    head = 'Your laptop is locked';
+    body = n.hand ? 'Dad has locked it himself for now.' : caughtUp ? 'You are caught up. It opens within a few minutes, once the sheet has your progress.' : 'Catch up and it opens again within a few minutes. These apps, Google and WhatsApp still work.';
+  } else {
+    head = 'Your laptop is open';
+    body = n.hand && n.locked ? 'Dad has opened it for now, but you are still behind. Catch up today:'
+      : left ? 'To keep it open tomorrow, before midnight do:' : studyToday ? "Today's lessons are done, so tomorrow is open too." : 'No lessons due today.';
+  }
+  const offToday = approvedOff().includes(today()) ? '<p class="small">Today is a day off, approved by Dad.</p>' : '';
+  const lines = subs.length && (n.locked || left || n.before) ? `<ul class="lock-lines small">${subs.map(lockLine).join('')}</ul>` : '';
+  const canCheck = !!(COURSE.mathsApi && mathsKey());
+  return `<div class="row between"><h2>${esc(head)}</h2>${n.known && !n.before ? `<span class="chip ${n.shut ? 'bad' : 'ok'}">${n.shut ? 'Locked' : 'Open'}</span>` : ''}</div>
+    <p class="small">${body}</p>${offToday}${lines}
+    ${g.error && n.known ? '<p class="tiny muted">The lock could not be switched the last time it tried. It tries again every 10 minutes.</p>' : ''}
+    <div class="row between lock-foot"><span class="tiny muted">Checked ${g.infoAt ? ago(g.infoAt) : 'not yet'}${g.infoAt && Date.now() - g.infoAt > 30 * 60000 ? ' (could be out of date)' : ''}</span>
+      <span class="row">${mathsLeft || !canCheck ? '<a class="btn small ghost" href="/maths/">Open maths</a>' : ''}${canCheck ? `<button class="btn small soft" data-action="gate-check" ${gateBusy ? 'disabled' : ''}>${gateBusy ? 'Checking…' : 'Check now'}</button>` : ''}</span></div>
+    ${canCheck ? '<p class="tiny muted">Did a lesson in the other app? Tap Check now.</p>' : '<p class="tiny muted">The maths app has the latest on the lock.</p>'}`;
+}
+function lockCard() {
+  if (!lockOn()) return '';
+  return `<div class="${lockClass()}"><div id="lock-status">${lockStatusHTML()}</div>
+    <div class="ask-off"><a class="link small" href="/maths/">Need a day off? Ask Dad in the maths app</a>
+      <p class="tiny muted" style="margin-top:2px">Days off go through Dad now. Once he approves one, it is a day off in both apps and your laptop stays open.</p></div></div>`;
+}
+function lockSummary() {
+  if (!lockOn()) return 'Not switched on';
+  const n = lockNow();
+  if (n.before) return `Starts ${fmt(GATE.from, true)}`;
+  if (!n.known) return 'Not checked yet today';
+  const subs = n.subs.map((s) => `${s.name.toLowerCase()} ${s.error ? 'not checked' : s.behind ? `${s.behind} behind` : 'up to date'}`).join(', ');
+  return `${n.shut ? 'Locked' : 'Open'} (${subs}), checked ${fmtTime(GATE.infoAt)}${n.hand ? '; changed by hand in NextDNS' : ''}`;
+}
+function lockDoneLine() {
+  // on a lesson's Done screen: what today's work means for tomorrow
+  if (!lockOn()) return '';
+  const t = today(), n = lockNow(), sciLeft = Math.max(0, dueBy(t) - doneIds().length);
+  const m = n.subs.find((s) => s.id === 'maths'), mathsLeft = m && !m.error ? m.leftTonight || 0 : 0;
+  const msg = sciLeft ? `Your laptop needs ${plural(sciLeft, 'more science lesson')} today to stay open tomorrow.`
+    : mathsLeft ? `Science is done for today. Maths still needs ${mathsLeft === 1 ? "today's lesson" : `${mathsLeft} lessons`} to keep your laptop open tomorrow.`
+    : n.shut ? 'Science is caught up. Your laptop opens within a few minutes, once the sheet has your progress.'
+    : 'Science is done for today, so it will not lock your laptop tomorrow.';
+  return `<div class="callout ${sciLeft || mathsLeft ? 'remember' : 'tip'}" style="text-align:left">${msg}</div>`;
 }
 function lessonsSinceQuiz() {
   const last = (S.quizzes || []).slice(-1)[0]; // a monthly test counts as that week's quiz
@@ -571,18 +738,26 @@ const STEPS = ['Plain English', 'Exam level', 'In depth', 'Must know', 'Quick ch
 async function startSession() {
   const next = nextLesson();
   if (!next || !next.ready) return;
+  const target = `#/lesson/${next.id}`;
+  if (!(await preLesson(target))) { RUN = null; go(target); }
+}
+async function preLesson(target) {
+  // Andrew (8 December 2026): lots of going back over what she has learned. So before every new lesson, however she
+  // gets to it: the weekly quiz when it is ready, otherwise the review that is due. Returns false when neither is.
+  if (quizReady()) { RUN = { kind: 'pre-quiz', then: target }; go('#/quiz'); return true; }
   const due = dueItems();
-  if (due.length) {
-    RUN = { kind: 'review', queue: await buildReviewQueue(due), i: 0, score: 0, of: 0, then: next.id, inSession: true };
-    go('#/review');
-  } else {
-    RUN = null;
-    go(`#/lesson/${next.id}`);
-  }
+  if (!due.length) return false;
+  const queue = await buildReviewQueue(due);
+  if (!queue.length) return false;
+  RUN = { kind: 'review', queue, i: 0, score: 0, of: 0, then: target, inSession: true };
+  go('#/review');
+  return true;
 }
 async function openLesson(id) {
   const meta = lessonMeta(id);
   if (!meta || !meta.ready) { toast('That lesson is not ready yet.'); return go('#/today'); }
+  const fresh = !RUN || !((RUN.kind === 'lesson' && RUN.id === id) || RUN.kind === 'review-done');
+  if (fresh && !(S.lessons[id] && S.lessons[id].done) && (await preLesson(`#/lesson/${id}`))) return;
   const lesson = await getLesson(id);
   if (!RUN || RUN.kind !== 'lesson' || RUN.id !== id) {
     const carried = RUN && RUN.kind === 'review-done' ? RUN.review : null;
@@ -628,7 +803,9 @@ const missRec = (id) => (S.misses || []).find((x) => x.id === id);
 function startMiss(key, where, lesson, guessed) {
   const m = { id: uid(), t: Date.now(), date: today(), key, lesson, where };
   if (guessed) m.guessed = true;
+  const before = (S.misses || []).some((x) => x.key === key && x.date < m.date);
   (S.misses = S.misses || []).push(m);
+  if (before) flagHelp(key, lesson, 'Missed on two different days');
   save();
   return { missId: m.id, t0: Date.now(), guessed: !!guessed }; // the panel's own state; the log entry is found by id
 }
@@ -647,8 +824,57 @@ function markGuessed(key) {
 function noteFollowup(key, right, where) {
   // the next time a missed question comes up on a later day: did it stick?
   const t = today(), linked = new Set((S.followups || []).map((f) => f.miss));
+  const h = openHelp().find((x) => x.key === key);
+  if (h && right && t > h.date && !(h.right = h.right || []).includes(t)) {
+    h.right.push(t);
+    if (h.right.length >= 2) { h.done = t; h.how = 'right on two later days'; }
+  }
   const m = (S.misses || []).filter((x) => x.key === key && x.date < t && !linked.has(x.id)).pop();
   if (m) (S.followups = S.followups || []).push({ id: uid(), t: Date.now(), date: t, miss: m.id, key, right: !!right, where });
+}
+
+/* ---------------- needs help ----------------
+   Andrew (8 December 2026): if she does not understand something, explain it further or tell her to ask for help.
+   The panel after a miss is the further explanation. When that has not been enough (the same question missed on two
+   different days, or missed and then the one like it missed too) it goes on her Needs help list, with a plain "ask
+   for help" message. The list shows on Today, Progress, the parent view and the sheet. An item comes off by itself
+   once she gets it right on two later days, or when she taps Sorted after someone has been through it with her.
+   The maths app does the same. */
+const openHelp = (st = S) => (st.help || []).filter((h) => !h.done);
+function helpLabel(key) {
+  const [id, ref = ''] = key.split(':'), n = Number(ref.slice(1));
+  if (id[0] === 'T') { const t = TESTS[id.slice(1)], q = t && t.mcq[n]; return q ? plain(q.q).slice(0, 160) : 'A question from a monthly test'; }
+  const l = LESSONS[id];
+  if (l && ref[0] === 'q' && l.check[n]) return plain(l.check[n].q).slice(0, 160);
+  if (l && ref[0] === 'c' && l.cards[n]) return plain(l.cards[n].front).slice(0, 160);
+  return (lessonMeta(id) || {}).title || id;
+}
+function flagHelp(key, lesson, why) {
+  if (!key || openHelp().some((x) => x.key === key)) return;
+  (S.help = S.help || []).push({ id: uid(), t: Date.now(), date: today(), key, q: helpLabel(key), why, lesson: lesson || key.split(':')[0], right: [] });
+}
+function missedTwin(ui) {
+  const m = ui && missRec(ui.missId);
+  if (m) { flagHelp(m.key, m.lesson, 'Missed it, then the one like it too'); save(); }
+}
+function helpList(st, parent) {
+  return `<ul class="list">${openHelp(st).map((h) => { const m = lessonMeta(h.lesson);
+    return `<li><span class="grow small"><b>${esc(h.q)}</b><br><span class="muted">${m ? `${esc(m.title)} · ` : ''}${esc(h.why)} · since ${fmt(h.date)}${(h.right || []).length ? ` · right on ${fmt(h.right[0])}, once more takes it off` : ''}</span></span>
+      ${parent ? '' : `<span class="help-btns">${m && m.ready ? `<a class="btn small ghost" href="#/lesson/${m.id}">Lesson</a>` : ''}<button class="btn small soft" data-action="help-sorted" data-id="${h.id}">Sorted</button></span>`}</li>`; }).join('')}</ul>`;
+}
+function helpTodayCard() {
+  const n = openHelp().length;
+  if (!n) return '';
+  return `<div class="card needs-help"><h2>Needs help (${n})</h2>
+    <p class="small">${n === 1 ? 'This has' : 'These have'} caught you out more than once. Ask Dad, Mum, your teacher or a friend to go through ${n === 1 ? 'it' : 'them'} with you. Each one comes off by itself once you get it right on two more days, or tap Sorted once someone has explained it and it makes sense.</p>
+    ${helpList(S, false)}</div>`;
+}
+function needsHelpCard(st, parent) {
+  const open = openHelp(st), recent = (st.help || []).filter((h) => h.done && h.done >= addDays(today(), -30));
+  if (!open.length && !recent.length) return '';
+  return `<div class="card needs-help"><h2>Needs help</h2>
+    ${open.length ? `<p class="small muted">Missed on two different days, or missed and then the one like it missed too. ${parent ? `Worth going through with ${esc(st.profile.name || 'Isla')}.` : 'Ask someone to go through these with you.'}</p>${helpList(st, parent)}` : '<p class="small muted">Nothing open right now.</p>'}
+    ${recent.length ? `<p class="small" style="margin-top:8px">Sorted in the last month: ${recent.map((h) => `${esc(h.q)} <span class="muted">(${fmt(h.done)}, ${esc(h.how || 'sorted')})</span>`).join('; ')}</p>` : ''}</div>`;
 }
 function twinFor(t) {
   if (!t) return null;
@@ -685,7 +911,9 @@ function missPanel(ui, q, lessonId, nav) {
   else if (!waiting) btns.push(`<button class="btn" data-action="${nav.action}">${nav.label}</button>`);
   if (!ui.ownOpen) btns.push('<button class="btn soft" data-action="m-own">Put it in my own words</button>');
   if (waiting) btns.push(`<button class="btn ghost" data-action="${nav.action}">Move on →</button>`);
+  const mr = missRec(ui.missId), helpNow = mr && openHelp().some((x) => x.key === mr.key);
   return `<div class="miss"><p class="miss-lead small">${ui.guessed ? 'Good call to say so. It comes back tomorrow, and here is the reasoning.' : 'Take your time with this one. Nothing moves on until you choose.'}</p>
+    ${helpNow ? '<div class="callout trap"><b>Ask for help with this one.</b> It has caught you out more than once, so it is on your Needs help list. Ask Dad, Mum, your teacher or a friend to go through it with you. Read the explanation below first, then show them where it stops making sense.</div>' : ''}
     ${q.more ? `<details class="explain step" data-track="more" ${ui.moreOpen ? 'open' : ''}><summary>Step by step</summary><div class="prose">${q.more}</div></details>` : ''}
     ${explainSimply(lessonId, nav.link, ui.simpleOpen)}
     ${twin}${own}
@@ -824,9 +1052,10 @@ function renderDone(lesson) {
   const msg = right === 5 ? 'Five out of five. Excellent.' : right >= 4 ? 'Strong work.' : right >= 3 ? 'Good. The ones you missed will come back in your reviews.' : 'That one was hard. The questions you missed come back tomorrow, which is exactly how it sticks.';
   return `<div class="card feature" style="text-align:center">
       <div class="big-score">${right}/5</div><p class="muted">quick check</p>
-      <p style="margin-top:8px"><b>${ex}/${exOf}</b> on the exam question${lesson.examQs.length > 1 ? 's' : ''}${RUN.review ? ` · review ${RUN.review.score}/${RUN.review.of}` : ''}</p>
+      <p style="margin-top:8px"><b>${ex}/${exOf}</b> on the exam question${lesson.examQs.length > 1 ? 's' : ''}${RUN.review ? ` · ${RUN.review.quiz ? 'weekly quiz' : 'review'} ${RUN.review.score}/${RUN.review.of}` : ''}</p>
       <p style="margin-top:12px">${RUN.repeat ? 'Practice run done. Your saved scores have not changed.' : msg}</p>
       ${streakNote(RUN.streakBefore)}
+      ${RUN.repeat ? '' : lockDoneLine()}
     </div>
     ${bookPractice(lesson.id)}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>
@@ -948,24 +1177,36 @@ function renderReview() {
 /* ---------------- weekly quiz ---------------- */
 async function openQuiz() {
   if (!RUN || RUN.kind !== 'quiz') {
+    const then = RUN && RUN.kind === 'pre-quiz' ? RUN.then : null; // on the way to a new lesson
     const recent = lessonsSinceQuiz();
     const older = doneIds().filter((id) => !recent.includes(id) && id !== 'S00');
     const pool = [];
     for (const id of recent.concat(older)) {
       const meta = lessonMeta(id);
       if (!meta || !meta.ready) continue;
-      const l = await getLesson(id);
-      l.check.forEach((q, i) => pool.push({ id, i, q, recent: recent.includes(id) }));
+      const l = await getLesson(id).catch(() => null);
+      if (l) l.check.forEach((q, i) => pool.push({ id, i, q, recent: recent.includes(id) }));
     }
-    if (!pool.length) { toast('Do a few lessons first.'); return go('#/today'); }
-    const fromRecent = shuffle(pool.filter((p) => p.recent)).slice(0, older.length ? 7 : QUIZ_SIZE);
-    const fromOlder = shuffle(pool.filter((p) => !p.recent)).slice(0, QUIZ_SIZE - fromRecent.length);
+    if (!pool.length) {
+      if (then) { RUN = { kind: 'review-done', review: null }; return go(then); }
+      toast('Do a few lessons first.'); return go('#/today');
+    }
+    // older lessons: the questions she has found hardest first (lowest review box, then fewest right), one per lesson
+    // before any lesson gets a second, ties in a random order
+    const weak = (p) => { const it = S.items[`${p.id}:q${p.i}`]; return it ? it.box + (it.seen ? it.right / it.seen : 1) : 3; };
+    const olderPool = shuffle(pool.filter((p) => !p.recent)).sort((a, b) => weak(a) - weak(b));
+    const recentPool = shuffle(pool.filter((p) => p.recent));
+    const fromOlder = [], fromLesson = new Set();
+    const nOld = Math.min(olderPool.length, Math.max(QUIZ_OLDER, QUIZ_SIZE - recentPool.length));
+    for (const p of olderPool) if (fromOlder.length < nOld && !fromLesson.has(p.id)) { fromOlder.push(p); fromLesson.add(p.id); }
+    for (const p of olderPool) if (fromOlder.length < nOld && !fromOlder.includes(p)) fromOlder.push(p);
+    const fromRecent = recentPool.slice(0, QUIZ_SIZE - fromOlder.length);
     const qs = shuffle(fromRecent.concat(fromOlder)).map((p) => {
       const order = shuffle([0, 1, 2, 3]);
       return { key: `${p.id}:q${p.i}`, lesson: p.id, q: p.q.q, options: order.map((k) => p.q.options[k]), answer: order.indexOf(p.q.answer), why: p.q.why,
-        more: p.q.more, twin: twinFor(p.q.twin) };
+        more: p.q.more, twin: twinFor(p.q.twin), older: !p.recent };
     });
-    RUN = { kind: 'quiz', qs, i: 0, picks: [], lessons: recent, ui: [], guessed: [] };
+    RUN = { kind: 'quiz', qs, i: 0, picks: [], lessons: recent, ui: [], guessed: [], then };
   }
   renderQuiz();
 }
@@ -988,12 +1229,14 @@ function renderQuiz() {
       ${wrong.length ? `<div class="section"><h2>Worth another look</h2><ul class="result-list">${wrong.map((o, k) => `<li><div><b>${o.x.q}</b></div>
         <div class="small" style="margin-top:4px">Answer: ${o.x.options[o.x.answer]}</div><div class="small muted" style="margin-top:4px">${o.x.why}</div>
         ${firstW[k] ? explainSimply(o.x.lesson, true) : ''}</li>`).join('')}</ul></div>` : ''}
-      <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>`;
+      ${r.then ? `<p style="margin-top:14px;text-align:center">Now for today's new lesson.</p><div class="step-nav"><button class="btn" data-action="quiz-continue">Carry on →</button></div>`
+        : '<div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>'}`;
     return;
   }
   const a = r.picks[r.i], ok = a === q.answer, ui = (r.ui || [])[r.i];
   CUR_Q = q; CUR_UI = ui || null; CUR_RENDER = renderQuiz;
-  app().innerHTML = head + `<div class="q-count">Question ${r.i + 1} of ${r.qs.length}</div><div class="q-text">${q.q}</div>
+  const qm = lessonMeta(q.lesson);
+  app().innerHTML = head + `<div class="q-count">Question ${r.i + 1} of ${r.qs.length}</div>${q.older && qm ? `<p class="tiny muted" style="margin-bottom:6px">From an earlier lesson: ${esc(qm.title)}</p>` : ''}<div class="q-text">${q.q}</div>
     <div class="opts">${q.options.map((o, k) => {
       let cls = ''; if (a !== undefined) cls = k === q.answer ? 'right' : k === a ? 'wrong' : '';
       return `<button class="opt ${cls}" data-action="quiz-answer" data-k="${k}" ${a !== undefined ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
@@ -1051,7 +1294,7 @@ function renderTest(test) {
     app().innerHTML = head + `<div class="card feature">
         ${test.covers ? `<p><b>Covers:</b> ${esc(test.covers)}.</p>` : ''}${test.intro ? `<div class="small" style="margin-top:8px">${test.intro}</div>` : ''}
         <ul class="small" style="margin-top:10px">
-          <li><b>Section A</b>: ${nq} multiple choice questions, 1 mark each, like the multiple choice paper.</li>
+          <li><b>Section A</b>: ${nq} multiple choice questions, 1 mark each, like the multiple choice paper${test.mcq.some((q) => q.older) ? `. The last ${test.mcq.filter((q) => q.older).length} are on topics from earlier months` : ''}.</li>
           ${nw ? `<li><b>Section B</b>: ${nw} written question${nw === 1 ? '' : 's'} in parts, ${test.writtenOf} marks, like the written paper. You write your answers, then mark them yourself against the mark scheme.</li>` : ''}
         </ul>
         <p class="small" style="margin-top:10px"><b>${test.marks} marks, about ${test.minutes} minutes.</b> Exam rules: no notes, no looking things up, a calculator is fine. Answers are shown at the end, not as you go.</p>
@@ -1062,7 +1305,7 @@ function renderTest(test) {
   }
   if (r.stage === 'mcq') {
     const q = test.mcq[r.i], pick = r.picks[r.i];
-    app().innerHTML = head + `<div class="step-label">Section A · multiple choice</div>
+    app().innerHTML = head + `<div class="step-label">Section A · multiple choice${q.older ? ' · from an earlier month' : ''}</div>
       <div class="q-count">Question ${r.i + 1} of ${nq} <span class="marks">[1]</span></div>
       <div class="q-text prose">${q.q}</div>
       <div class="opts">${q.options.map((o, k) => `<button class="opt ${pick === k ? 'picked' : ''}" data-action="test-pick" data-k="${k}"><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`).join('')}</div>
@@ -1225,6 +1468,7 @@ function progressHTML(st, parent) {
       <p class="small">Quick checks, last ${sc.n || 0} lessons: <b>${sc.check === null ? '-' : sc.check + '%'}</b></p>
       <p class="small">Exam questions (self-marked): <b>${sc.exam === null ? '-' : sc.exam + '%'}</b></p>
       <p class="small">Weekly quizzes: ${weekQuizzes(st).length ? weekQuizzes(st).slice(-5).map((q) => `<span class="chip" style="margin:2px 4px 2px 0">${q.score}/${q.of} ${fmt(q.date).replace(/^\w+ /, '')}</span>`).join('') : 'none yet'}</p></div>
+    ${needsHelpCard(st, parent)}
     ${helpCard(st, parent)}
     ${testsCard(st, parent, p)}
     <div class="card"><h2>Check-ups</h2>${cu.map(({ k, c }) => `<p class="small"><b>${k[0].toUpperCase() + k.slice(1)}</b>: ${c ? `${c.score}/${c.of} on ${fmt(c.date)}${checkupGaps(c).length ? `<br><span class="muted">To build up: ${esc(checkupGaps(c).join(', '))}</span>` : ''}` : '<span class="muted">not done yet</span>'}</p>`).join('')}</div>
@@ -1236,7 +1480,7 @@ function progressHTML(st, parent) {
 function studyDaysCard(st, parent) {
   // the last four weeks as a calendar: shows the pattern behind the streak, including every day off
   const info = streakInfo(st), t = today(), who = parent ? (st.profile.name || 'Isla') : 'you';
-  const from = [st.profile.start || COURSE.start, [...info.days].sort()[0]].filter(Boolean).sort()[0];
+  const from = [planStart(st), [...info.days].sort()[0]].filter(Boolean).sort()[0];
   const weeks = Math.min(4, Math.max(1, Math.round((parseISO(weekStart(t)) - parseISO(weekStart(from))) / 604800000) + 1));
   const offs = recentDaysOff(st);
   return `<div class="card streak" style="margin-top:14px">
@@ -1244,7 +1488,7 @@ function studyDaysCard(st, parent) {
       ${streakWeeks(st, info, weeks)}
       <p class="legend tiny muted"><span><i class="sd done"></i>done</span><span><i class="sd missed"></i>missed</span><span><i class="sd off"></i>day off</span><span><i class="sd rest"></i>nothing planned</span></p>
       <p class="small" style="margin-top:10px">Days off in the last 4 weeks: <b>${offs.length}</b>${offs.length ? ` (${offs.map((d) => fmt(d)).join(', ')})` : ''}.</p>
-      ${parent ? `<p class="tiny muted" style="margin-top:6px">${esc(who)} marks a day off herself for ski days, races and trips. It moves the plan and does not break the streak.</p>` : ''}
+      ${parent ? `<p class="tiny muted" style="margin-top:6px">${lockOn() ? `While the laptop lock is on, only the days off you approve in the maths parent view count. ${esc(who)} asks for them in the maths app.` : `${esc(who)} marks a day off herself for ski days, races and trips.`} A day off moves the plan and does not break the streak.</p>` : ''}
     </div>`;
 }
 function testsCard(st, parent, p) {
@@ -1285,14 +1529,19 @@ function renderSettings() {
       : studentKey() ? `<p class="small">This phone is linked. Saving to the progress sheet switches on with the next app update, and everything you have done so far goes up then.</p>`
       : `<p class="small">Progress is only on this phone right now. Open the setup link you were sent to link it, so it is backed up and nothing is lost if the phone is.</p>`}
     </div>
-    <div class="card"><h2>Study days</h2><p class="small muted">The plan gives you one lesson on each of these days.</p>
+    ${lockOn() ? `<div class="card"><h2>Study days</h2><p class="small">Monday to Friday, from ${fmt(COURSE.start, true)}. While the laptop lock is on, the lock sets these, so your plan here and the lock always agree.</p></div>
+    <div class="card"><h2>Days off</h2><p class="small">Ski days, races and trips now go through Dad. Ask in the maths app, and once he approves a day it is a day off here too.</p>
+      <a class="btn small soft" style="margin-top:10px" href="/maths/">Ask in the maths app</a>
+      ${approvedOff().filter((d) => d >= addDays(today(), -60)).length ? `<p class="small" style="margin-top:10px">Approved: ${approvedOff().filter((d) => d >= addDays(today(), -60)).map((d) => fmt(d)).join(', ')}</p>` : ''}
+    </div>`
+    : `<div class="card"><h2>Study days</h2><p class="small muted">The plan gives you one lesson on each of these days.</p>
       <div class="toggle-days" style="margin-top:10px">${days.map((d) => `<button type="button" class="${S.profile.days.includes(d) ? 'on' : ''}" data-action="toggle-day" data-d="${d}">${DAYS[d]}</button>`).join('')}</div>
       <label class="lab small" for="start">Plan starts</label><input class="field" type="date" id="start" value="${esc(startDate())}" data-action-change="start">
     </div>
     <div class="card"><h2>Days off</h2><p class="small muted">Ski days, races and trips. The plan moves around them.</p>
       <div class="row" style="margin-top:8px"><input class="field" type="date" id="off-date" style="flex:1;margin-top:0"><button class="btn small" data-action="add-off">Add</button></div>
       ${offs.length ? `<ul class="list" style="margin-top:8px">${offs.map((d) => `<li><span class="grow small">${fmt(d, true)}</span><button class="link dim small" data-action="remove-off" data-d="${d}">Remove</button></li>`).join('')}</ul>` : ''}
-    </div>
+    </div>`}
     <div class="card"><h2>Your name</h2><input class="field" id="name" value="${esc(S.profile.name || '')}" data-action-change="name" autocomplete="off"></div>
     <div class="card"><h2>Put it on your home screen</h2><p class="small">In Chrome, tap the ⋮ menu, then <b>Install app</b> or <b>Add to Home screen</b>. It then opens like an app and works offline, even on the mountain.</p></div>
     <div class="card quiet"><h2>Start again</h2><p class="small muted">Wipes every lesson, score and review from this phone and the sheet.</p>
@@ -1311,6 +1560,7 @@ function renderParent() {
   }
   const cached = parentData || (() => { try { return JSON.parse(localStorage.getItem(LS_PARENT_CACHE)); } catch (e) { return null; } })();
   if (!cached) { app().innerHTML = '<p class="loading">Loading Isla\'s progress…</p>'; return; }
+  loadGate(); // what the maths parent view last heard about the laptop lock, if it has been opened on this device
   const st = Object.assign(blankState(), cached.state || {});
   const synced = cached.syncedAt ? Date.parse(cached.syncedAt) : 0;
   const stale = cached.fetchedAt && Date.now() - cached.fetchedAt > 15 * 60000;
@@ -1319,6 +1569,7 @@ function renderParent() {
     <div class="card quiet small">${hasProgress(cached.state) ? `Last saved from ${esc(st.profile.name || 'Isla')}'s phone <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : 'Connected, but nothing from Isla\'s phone yet. Her progress appears here after her first check-up or lesson with the app linked.'}
       ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. Updates itself every few minutes.</span>`}
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
+    ${lockOn() ? `<div class="card quiet small">Laptop lock: <b>${esc(lockSummary())}</b>.<br><span class="muted">Days off and the rest of the lock are in the maths parent view.</span></div>` : ''}
     <div class="section">${hasProgress(cached.state) ? progressHTML(st, true) : ''}</div>`;
 }
 async function parentFetch(loud) {
@@ -1333,6 +1584,7 @@ async function parentFetch(loud) {
     if (loud) toast('Could not reach the progress sheet just now.');
   }
   renderParent();
+  if (lockOn() && navigator.onLine && Date.now() - (GATE.got || 0) > 5 * 60000) refreshGate(false);
 }
 
 /* ---------------- events ---------------- */
@@ -1341,6 +1593,14 @@ document.addEventListener('click', guard((ev) => {
   if (!el) return;
   const a = el.dataset.action;
   if (a === 'start-session') return startSession();
+  if (a === 'gate-check') return refreshGate(true);
+  if (a === 'help-sorted') {
+    const h = (S.help || []).find((y) => y.id === el.dataset.id);
+    if (!h) return;
+    h.done = today(); h.how = 'tapped Sorted'; save(); route();
+    return toast('Off the list. It still comes back in your reviews.', { label: 'Undo', fn: () => { delete h.done; delete h.how; save(); route(); } });
+  }
+  if ((a === 'day-off' || a === 'add-off') && lockOn()) return toast('Days off go through Dad now. Ask in the maths app.');
   if (a === 'day-off') {
     const t = today();
     S.profile.daysOff = (S.profile.daysOff || []).concat(t); save(); renderToday();
@@ -1371,7 +1631,7 @@ document.addEventListener('click', guard((ev) => {
     if (a === 'm-twin-pick' && q && q.twin) {
       const k = Number(el.dataset.k), ok = k === q.twin.answer;
       ui.twinPick = k; updMiss(ui, { twin: ok });
-      if (!ok) { if (q.more) { ui.moreOpen = true; updMiss(ui, { more: true }); } else { ui.simpleOpen = true; updMiss(ui, { simple: true }); } }
+      if (!ok) { if (q.more) { ui.moreOpen = true; updMiss(ui, { more: true }); } else { ui.simpleOpen = true; updMiss(ui, { simple: true }); } missedTwin(ui); }
       return CUR_RENDER();
     }
     if (a === 'm-own') { ui.ownOpen = true; CUR_RENDER(); const ta = document.getElementById('own-text'); if (ta) ta.focus(); return; }
@@ -1445,7 +1705,7 @@ document.addEventListener('click', guard((ev) => {
       RUN.i++; window.scrollTo(0, 0); return renderReview();
     }
     if (a === 'review-next') { closeUi(item && item.ui); RUN.i++; window.scrollTo(0, 0); return renderReview(); }
-    if (a === 'review-continue') { const then = RUN.then; RUN = { kind: 'review-done', review: { score: RUN.score, of: RUN.of } }; return go(`#/lesson/${then}`); }
+    if (a === 'review-continue') { const then = RUN.then; RUN = { kind: 'review-done', review: { score: RUN.score, of: RUN.of } }; return go(then); }
   }
   if (RUN && RUN.kind === 'quiz') {
     const q = RUN.qs[RUN.i];
@@ -1459,6 +1719,11 @@ document.addEventListener('click', guard((ev) => {
     }
     if (a === 'guessed') { RUN.ui[RUN.i] = startMiss(q.key, 'quiz', q.lesson, true); RUN.guessed[RUN.i] = true; return renderQuiz(); }
     if (a === 'quiz-next') { closeUi(RUN.ui[RUN.i]); RUN.i++; window.scrollTo(0, 0); return renderQuiz(); }
+    if (a === 'quiz-continue' && RUN.then) {
+      const then = RUN.then;
+      RUN = { kind: 'review-done', review: { score: RUN.qs.filter((x, i) => RUN.picks[i] === x.answer).length, of: RUN.qs.length, quiz: true } };
+      return go(then);
+    }
   }
   if (RUN && RUN.kind === 'checkup' && a === 'checkup-answer') { RUN.picks[RUN.i] = Number(el.dataset.k); RUN.i++; window.scrollTo(0, 0); return renderCheckup(); }
   if (RUN && RUN.kind === 'test' && a.startsWith('test-')) {
@@ -1555,6 +1820,8 @@ document.addEventListener('change', guard((ev) => {
 }));
 window.addEventListener('online', () => { if (!COURSE) return; paintSyncPill(); if (MODE === 'parent') parentFetch(); else scheduleSync(500); });
 window.addEventListener('offline', paintSyncPill);
+// the maths app open in another tab heard something new about the lock
+window.addEventListener('storage', (ev) => { if (ev.key === LS_GATE && COURSE && (MODE === 'parent' || S)) { loadGate(); paintLock(); } });
 document.addEventListener('visibilitychange', () => {
   if (!COURSE || (MODE === 'student' && !S)) return; // still starting up
   if (document.visibilityState !== 'visible') { if (MODE === 'student' && syncMeta().dirtySince) syncNow(); return; }
@@ -1589,12 +1856,15 @@ async function boot() {
     return;
   }
   S = loadState();
+  loadGate();
   if (!S.profile.start) { S.profile.start = COURSE.start; save(false); }
   if (S.updatedAt && !syncMeta().lastOk) setSyncMeta({ dirtySince: S.updatedAt });
   window.addEventListener('hashchange', route);
   route();
   paintSyncPill();
   if (joined === 'join') toast('This phone is linked. Progress will be saved to the sheet.');
+  // the lock card keeps itself current while Today is open
+  setInterval(() => { if (document.visibilityState === 'visible' && navigator.onLine && lockOn() && pageNow() === 'today') refreshGate(false); }, 5 * 60000);
   await pullAndMerge();
 }
 if ('serviceWorker' in navigator) {

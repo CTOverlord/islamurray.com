@@ -297,6 +297,22 @@ figure.dg figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; te
 .dg .lbl-s { fill: var(--dim); font: 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .dg .lbl-b { fill: var(--ink); font: 700 15px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 
+/* ---------- the laptop lock and Needs help (as in the maths app) ---------- */
+.card.lock { border-width: 2px; }
+.card.lock.locked { border-color: var(--bad); background: color-mix(in srgb, var(--bad-soft) 55%, var(--panel)); }
+.card.lock.open { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+.card.lock h2 { font-size: 1.05rem; }
+.lock-lines { margin: 8px 0 0; padding-left: 1.1rem; }
+.lock-lines li.behind b { color: var(--bad); }
+.lock-lines li.done { color: var(--dim); }
+.lock-foot { margin-top: 10px; }
+.lock-foot .row { gap: 6px; }
+.ask-off { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.card.needs-help { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.needs-help .list li { flex-wrap: wrap; }
+.needs-help .list .grow { min-width: 62%; }
+.help-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+
 /* ---------- toast ---------- */
 .toast {
   position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); z-index: 50;
