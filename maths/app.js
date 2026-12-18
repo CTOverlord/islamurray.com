@@ -7,7 +7,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261219-083926';
+const VERSION = '20261219-091523';
 // the science app shares this origin (islamurray.com), so every key here starts with isla-maths-
 const LS_STATE = 'isla-maths-v1';
 const LS_KEY = 'isla-maths-key';
@@ -136,6 +136,8 @@ const lockOn = () => !!(GATE && GATE.on);
 const approvedOff = () => (lockOn() ? Object.keys(GATE.off || {}).filter((d) => GATE.off[d] === true).sort() : []);
 const planStart = (st = S) => (lockOn() ? COURSE.start : st.profile.start || COURSE.start);
 const planDays = (st = S) => (lockOn() ? [1, 2, 3, 4, 5] : st.profile.days);
+// weekends count too from COURSE.weekendsFrom while the lock is on (Andrew, 19 December 2026), as in the lock's own rule
+const dayInPlan = (d, st = S) => planDays(st).includes(parseISO(d).getDay()) || (lockOn() && !!COURSE.weekendsFrom && d >= COURSE.weekendsFrom);
 const planOff = (st = S) => (lockOn() ? approvedOff() : st.profile.daysOff || []);
 
 /* ---------------- the plan ----------------
@@ -149,7 +151,7 @@ const doneIds = (st = S) => Object.keys(st.lessons).filter((id) => st.lessons[id
 const startDate = () => planStart();
 const breakOn = (d) => (COURSE.breaks || []).find((b) => d >= b.from && d <= b.to);
 function isStudyDay(d, st = S) {
-  return planDays(st).includes(parseISO(d).getDay()) && !breakOn(d) && !planOff(st).includes(d);
+  return dayInPlan(d, st) && !breakOn(d) && !planOff(st).includes(d);
 }
 function studyDaysBetween(from, to, st = S) {
   let n = 0;
@@ -230,7 +232,7 @@ function projection(st = S) {
    and a session on one of them adds a bonus day. Worked out from her history each time, so it is the same on
    every device. */
 const STREAK_MILESTONES = { 5: 'The habit is forming.', 10: 'Double figures.', 15: '', 20: 'This is a real habit now.', 25: '', 30: '', 40: '', 50: 'That is serious consistency.', 60: '', 75: '', 100: 'One hundred. That is how exams get won.', 125: '', 150: '' };
-const STREAK_RULES = 'A day counts when you do a new lesson, a past-paper day or a monthly test. Weekends, days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
+const STREAK_RULES = 'A day counts when you do a new lesson, a past-paper day or a monthly test. Days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
 const plannedDay = (d, st = S) => d >= planStart(st) && isStudyDay(d, st);
 const lessonWaiting = (st = S) => { const n = nextLesson(st); return !!(n && n.ready && !paperWait(n)); };
 function streakDays(st = S) {
@@ -254,13 +256,13 @@ const streak = (st = S) => streakInfo(st).now;
 const nextMilestone = (n) => Object.keys(STREAK_MILESTONES).map(Number).find((m) => m > n);
 function recentDaysOff(st = S) {
   const t = today(), from = addDays(t, -27);
-  return planOff(st).filter((d) => d >= from && d <= t && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)).sort();
+  return planOff(st).filter((d) => d >= from && d <= t && dayInPlan(d, st) && !breakOn(d)).sort();
 }
 const flame = (n) => `<svg class="flame${n ? '' : ' cold'}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 1.5C12.8 4.6 15.6 6.6 17.3 9.3c1.8 2.8 2.1 6.6.1 9.4-1.9 2.8-5.7 3.9-8.8 2.6C5.4 20 3.6 16.4 4.5 13c.5-2 1.9-3.6 3.3-5 .1 1.6.8 3 2 3.7C9.5 8 10.4 4.4 12 1.5z"/><path class="i" d="M12.3 11.2c1.3 1.5 2.9 3 2.8 5.2-.1 2.2-1.9 3.8-3.9 3.6-2-.2-3.3-2.2-2.8-4.1.3-1.1 1.1-2 1.8-2.8.2.8.7 1.5 1.4 1.8-.4-1.3-.1-2.6.7-3.7z"/></svg>`;
 const DAY_WORDS = { done: 'done', off: 'day off', rest: 'no session planned', todo: 'to do today', missed: 'missed', plan: 'planned' };
 function dayState(d, st, info, t) {
   if (info.days.has(d)) return 'done';
-  if (planOff(st).includes(d) && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
+  if (planOff(st).includes(d) && dayInPlan(d, st) && !breakOn(d)) return 'off';
   if (!plannedDay(d, st)) return 'rest';
   if (d === t) return 'todo';
   return d < t ? 'missed' : 'plan';
@@ -596,7 +598,7 @@ function scienceLine() {
   if (!sc || !sc.profile || !Array.isArray(sc.sessions)) return '';
   const t = today(), p = sc.profile;
   const done = sc.sessions.some((x) => x.date === t && x.kind === 'lesson');
-  const planned = (p.days || [1, 2, 3, 4, 5]).includes(parseISO(t).getDay()) && !(p.daysOff || []).includes(t) && (!p.start || t >= p.start) && !breakOn(t);
+  const planned = ((p.days || [1, 2, 3, 4, 5]).includes(parseISO(t).getDay()) || (lockOn() && !!COURSE.weekendsFrom && t >= COURSE.weekendsFrom)) && !(p.daysOff || []).includes(t) && (!p.start || t >= p.start) && !breakOn(t);
   if (!done && !planned) return '';
   return `<div class="card quiet science-line"><span class="small">${done ? 'Science today: <b>done</b> ✓' : 'Science today: <b>not done yet</b>'}</span>
     ${done ? '' : '<a class="btn small ghost" href="/science/">Open science</a>'}</div>`;
@@ -746,7 +748,7 @@ function lockStatusHTML() {
   let head, body = '';
   if (n.before) {
     head = `The laptop lock starts ${fmt(g.from)}`;
-    body = "From then, each weekday's maths and science lesson needs doing by midnight. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
+    body = "From then, each day's maths and science lesson needs doing by midnight, weekends included. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
   } else if (!n.known) {
     head = 'Laptop lock'; body = gateBusy ? 'Checking today…' : 'Not checked yet today.';
   } else if (n.shut) {
@@ -794,7 +796,7 @@ function lockDoneLine() {
 const ASK_WORDS = { waiting: 'waiting for Dad', approved: 'approved ✓', declined: 'Dad said not this time', none: 'weekend only, nothing to ask' };
 function weekdaysIn(from, to) {
   const out = [];
-  for (let d = from, g = 0; d <= to && g < 62; d = addDays(d, 1), g++) if ([1, 2, 3, 4, 5].includes(parseISO(d).getDay())) out.push(d);
+  for (let d = from, g = 0; d <= to && g < 62; d = addDays(d, 1), g++) if ([1, 2, 3, 4, 5].includes(parseISO(d).getDay()) || (!!COURSE.weekendsFrom && d >= COURSE.weekendsFrom)) out.push(d);
   return out;
 }
 function askState(a, off = (GATE && GATE.off) || {}) {
@@ -2072,7 +2074,7 @@ function renderSettings() {
       : studentKey() ? `<p class="small">This phone is linked. Saving to the progress sheet switches on with the next app update, and everything you have done so far goes up then.</p>`
       : `<p class="small">Progress is only on this phone right now. Open the setup link you were sent to link it, so it is backed up and nothing is lost if the phone is.</p>`}
     </div>
-    ${lockOn() ? `<div class="card"><h2>Study days</h2><p class="small">Monday to Friday, from ${fmt(COURSE.start, true)}. While the laptop lock is on, the lock sets these, so your plan here and the lock always agree.</p></div>
+    ${lockOn() ? `<div class="card"><h2>Study days</h2><p class="small">${COURSE.weekendsFrom ? `Every day, weekends included (weekends from ${fmt(COURSE.weekendsFrom, true)})` : `Monday to Friday, from ${fmt(COURSE.start, true)}`}. While the laptop lock is on, the lock sets these, so your plan here and the lock always agree.</p></div>
     <div class="card"><h2>Days off</h2>${offAskHTML()}
       ${approvedOff().filter((d) => d >= addDays(today(), -14)).length ? `<p class="small" style="margin-top:10px">Approved by Dad: ${approvedOff().filter((d) => d >= addDays(today(), -14)).map((d) => fmt(d)).join(', ')}.</p>` : ''}</div>`
     : `<div class="card"><h2>Study days</h2><p class="small muted">The plan gives you one lesson on each of these days.</p>
@@ -2102,7 +2104,7 @@ function parentLockCard(st) {
   const line = (x) => (x.error ? `<li><b>${esc(x.name)}</b>: could not be checked (${esc(x.error)}). It does not lock her laptop while it cannot be read.</li>`
     : `<li><b>${esc(x.name)}</b>: ${x.done} done, ${x.due} due by yesterday${x.behind ? `, <b>${x.behind} behind</b>` : ', up to date'}. ${x.leftTonight ? `${plural(x.leftTonight, 'more lesson')} today keeps tomorrow open.` : 'Tomorrow is covered.'}</li>`);
   return `<div class="${lockClass()}"><div class="row between"><h2>${head}</h2>${n.known && !n.before ? `<span class="chip ${n.shut ? 'bad' : 'ok'}">${n.shut ? 'Locked' : 'Open'}</span>` : ''}</div>
-    <p class="small muted">From midnight, any weekday maths or science lesson not done by the end of its day locks ${who}'s laptop until she catches up. Her study apps, Google and WhatsApp always work.</p>
+    <p class="small muted">From midnight, any maths or science lesson not done by the end of its day locks ${who}'s laptop until she catches up. Her study apps, Google and WhatsApp always work.</p>
     ${n.subs.length ? `<ul class="lock-lines small">${n.subs.map(line).join('')}</ul>` : ''}
     ${g.live ? `<p class="small">NextDNS: ${g.live.blocked ? 'blocking' : 'open'}, checked ${ago(g.live.at)}.${n.hand ? ' <b>Changed by hand in NextDNS.</b> The lock leaves that alone until its own answer changes (at midnight, or when she catches up).' : ''}</p>` : ''}
     ${g.error ? `<p class="small"><span class="chip warn">NextDNS problem</span> ${fmtTime(g.error.at)}: ${esc(g.error.msg)}. It tries again every 10 minutes.</p>` : ''}
@@ -2220,7 +2222,7 @@ document.addEventListener('click', guard((ev) => {
       if (to0 && to0 < from) return toast('The last day is before the first one.');
       const days = weekdaysIn(from, to0 || from);
       if (!days.length) return toast('Those are weekend days: nothing is due then anyway.');
-      return parentOff(days, true, `Given: ${plural(days.length, 'weekday')} off.`, null, true);
+      return parentOff(days, true, `Given: ${plural(days.length, 'day')} off.`, null, true);
     }
     if (a === 'off-remove') {
       const d = el.dataset.d;

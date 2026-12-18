@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261219-083923';
+const VERSION = '20261219-091526';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -137,13 +137,15 @@ const lockOn = () => !!(GATE && GATE.on);
 const approvedOff = () => (lockOn() ? Object.keys(GATE.off || {}).filter((d) => GATE.off[d] === true).sort() : []);
 const planStart = (st = S) => (lockOn() ? COURSE.start : st.profile.start || COURSE.start);
 const planDays = (st = S) => (lockOn() ? [1, 2, 3, 4, 5] : st.profile.days);
+// weekends count too from COURSE.weekendsFrom while the lock is on (Andrew, 19 December 2026), as in the lock's own rule
+const dayInPlan = (d, st = S) => planDays(st).includes(parseISO(d).getDay()) || (lockOn() && !!COURSE.weekendsFrom && d >= COURSE.weekendsFrom);
 const planOff = (st = S) => (lockOn() ? approvedOff() : st.profile.daysOff || []);
 
 /* ---------------- schedule ---------------- */
 const startDate = () => planStart();
 const breakOn = (d) => (COURSE.breaks || []).find((b) => d >= b.from && d <= b.to);
 function isStudyDay(d, st = S) {
-  return planDays(st).includes(parseISO(d).getDay()) && !breakOn(d) && !planOff(st).includes(d);
+  return dayInPlan(d, st) && !breakOn(d) && !planOff(st).includes(d);
 }
 function studyDaysBetween(from, to, st = S) {
   let n = 0;
@@ -198,7 +200,7 @@ function projection(st = S) {
    Weekends, days off, breaks and days before the plan starts never break the run, and a session on one of them
    adds a bonus day. Worked out from her history each time, so it is the same on every device. */
 const STREAK_MILESTONES = { 5: 'The habit is forming.', 10: 'Double figures.', 15: '', 20: 'This is a real habit now.', 25: '', 30: '', 40: '', 50: 'That is serious consistency.', 60: '', 75: '', 100: 'One hundred. That is how exams get won.', 125: '', 150: '' };
-const STREAK_RULES = 'A day counts when you do a new lesson or a monthly test. Weekends, days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
+const STREAK_RULES = 'A day counts when you do a new lesson or a monthly test. Days off and breaks never break your streak, and a lesson on one of those days adds a bonus day. If there is no new lesson waiting for you, your review counts instead.';
 const plannedDay = (d, st = S) => d >= planStart(st) && isStudyDay(d, st);
 const lessonWaiting = (st = S) => { const n = nextLesson(st); return !!(n && n.ready); };
 function streakDays(st = S) {
@@ -222,13 +224,13 @@ const streak = (st = S) => streakInfo(st).now;
 const nextMilestone = (n) => Object.keys(STREAK_MILESTONES).map(Number).find((m) => m > n);
 function recentDaysOff(st = S) {
   const t = today(), from = addDays(t, -27);
-  return planOff(st).filter((d) => d >= from && d <= t && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)).sort();
+  return planOff(st).filter((d) => d >= from && d <= t && dayInPlan(d, st) && !breakOn(d)).sort();
 }
 const flame = (n) => `<svg class="flame${n ? '' : ' cold'}" viewBox="0 0 24 24" aria-hidden="true"><path class="o" d="M12 1.5C12.8 4.6 15.6 6.6 17.3 9.3c1.8 2.8 2.1 6.6.1 9.4-1.9 2.8-5.7 3.9-8.8 2.6C5.4 20 3.6 16.4 4.5 13c.5-2 1.9-3.6 3.3-5 .1 1.6.8 3 2 3.7C9.5 8 10.4 4.4 12 1.5z"/><path class="i" d="M12.3 11.2c1.3 1.5 2.9 3 2.8 5.2-.1 2.2-1.9 3.8-3.9 3.6-2-.2-3.3-2.2-2.8-4.1.3-1.1 1.1-2 1.8-2.8.2.8.7 1.5 1.4 1.8-.4-1.3-.1-2.6.7-3.7z"/></svg>`;
 const DAY_WORDS = { done: 'done', off: 'day off', rest: 'no session planned', todo: 'to do today', missed: 'missed', plan: 'planned' };
 function dayState(d, st, info, t) {
   if (info.days.has(d)) return 'done';
-  if (planOff(st).includes(d) && planDays(st).includes(parseISO(d).getDay()) && !breakOn(d)) return 'off';
+  if (planOff(st).includes(d) && dayInPlan(d, st) && !breakOn(d)) return 'off';
   if (!plannedDay(d, st)) return 'rest';
   if (d === t) return 'todo';
   return d < t ? 'missed' : 'plan';
@@ -681,7 +683,7 @@ function lockStatusHTML() {
   let head, body = '';
   if (n.before) {
     head = `The laptop lock starts ${fmt(g.from)}`;
-    body = "From then, each weekday's maths and science lesson needs doing by midnight. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
+    body = "From then, each day's maths and science lesson needs doing by midnight, weekends included. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
   } else if (!n.known) {
     head = 'Laptop lock'; body = gateBusy ? 'Checking today…' : 'Not checked yet today.';
   } else if (n.shut) {
@@ -1529,7 +1531,7 @@ function renderSettings() {
       : studentKey() ? `<p class="small">This phone is linked. Saving to the progress sheet switches on with the next app update, and everything you have done so far goes up then.</p>`
       : `<p class="small">Progress is only on this phone right now. Open the setup link you were sent to link it, so it is backed up and nothing is lost if the phone is.</p>`}
     </div>
-    ${lockOn() ? `<div class="card"><h2>Study days</h2><p class="small">Monday to Friday, from ${fmt(COURSE.start, true)}. While the laptop lock is on, the lock sets these, so your plan here and the lock always agree.</p></div>
+    ${lockOn() ? `<div class="card"><h2>Study days</h2><p class="small">${COURSE.weekendsFrom ? `Every day, weekends included (weekends from ${fmt(COURSE.weekendsFrom, true)})` : `Monday to Friday, from ${fmt(COURSE.start, true)}`}. While the laptop lock is on, the lock sets these, so your plan here and the lock always agree.</p></div>
     <div class="card"><h2>Days off</h2><p class="small">Ski days, races and trips now go through Dad. Ask in the maths app, and once he approves a day it is a day off here too.</p>
       <a class="btn small soft" style="margin-top:10px" href="/maths/">Ask in the maths app</a>
       ${approvedOff().filter((d) => d >= addDays(today(), -60)).length ? `<p class="small" style="margin-top:10px">Approved: ${approvedOff().filter((d) => d >= addDays(today(), -60)).map((d) => fmt(d)).join(', ')}</p>` : ''}
