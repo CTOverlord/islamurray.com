@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261208-121331';
+const VERSION = '20261219-083923';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -1427,7 +1427,7 @@ function renderPlan() {
   for (const w of keys) {
     const items = weeks.get(w).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : rank(a) - rank(b)));
     html += `<div class="week ${w === thisWeek ? 'now' : ''}"><h3>${w === thisWeek ? 'This week' : 'Week of ' + fmt(w)}</h3><ul class="list">${items.map(({ l, rec, date, brk, test, taken, due: isDue }) => {
-      if (brk) return `<li class="break-row">${esc(brk.label)}: ${fmt(brk.from)} to ${fmt(brk.to, true)}</li>`;
+      if (brk) return `<li class="break-row">${esc(brk.label)}: ${brk.from === brk.to ? fmt(brk.from, true) : `${fmt(brk.from)} to ${fmt(brk.to, true)}`}</li>`;
       if (test) {
         const chip = taken ? `<span class="chip ok">✓ ${taken.score}/${taken.of}</span>` : isDue ? '<span class="chip acc">Ready</span>' : '<span class="chip">Test</span>';
         const inner = `<span class="when">${fmt(date).replace(/ \w+$/, '')}</span><span class="test-mark" aria-hidden="true">✎</span><span class="grow"><b>${esc(test.title)}</b> <span class="small muted">exam format</span></span>${chip}`;
