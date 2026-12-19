@@ -305,6 +305,8 @@ figure.dg figcaption { color: var(--dim); font-size: .85rem; margin-top: 8px; te
 .lock-lines { margin: 8px 0 0; padding-left: 1.1rem; }
 .lock-lines li.behind b { color: var(--bad); }
 .lock-lines li.done { color: var(--dim); }
+.lock-more { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.lock-more .tiny { margin-top: 4px; }
 .lock-foot { margin-top: 10px; }
 .lock-foot .row { gap: 6px; }
 .ask-off { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }

@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261219-091526';
+const VERSION = '20261219-132909';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -619,7 +619,7 @@ const mathsKey = () => localStorage.getItem(MODE === 'parent' ? LS_MATHS_PARENT 
 const pageNow = () => (location.hash || '#/today').replace(/^#\/?/, '').split('/')[0] || 'today';
 const gateSci = () => (lockOn() && GATE.info ? (GATE.info.subjects || []).find((x) => x.id === 'science') : null);
 // the lock last heard fewer science lessons than this device has done, or heard nothing today
-const gateNeedsScience = () => lockOn() && (GATE.today !== today() || (gateSci() && !gateSci().error && (gateSci().done || 0) < doneIds().length));
+const gateNeedsScience = () => lockOn() && (GATE.today !== lockDay() || (gateSci() && !gateSci().error && (gateSci().done || 0) < doneIds().length));
 async function refreshGate(loud) {
   if (!COURSE || !COURSE.mathsApi || !mathsKey() || gateBusy) return;
   gateBusy = true; paintLock();
@@ -651,54 +651,99 @@ function paintLock() {
   if (el && lockOn() && offNow === paintedOff) { el.innerHTML = lockStatusHTML(); el.closest('.lock').className = lockClass(); }
   else if (pageNow() === 'today' && (!!el !== lockOn() || offNow !== paintedOff)) renderToday(); // switched on or off, or a day off approved: redraw Today
 }
+/* The lock's day is the day where the lock runs (New Zealand, unless the sheet says otherwise), wherever her devices
+   are: in January 2027 they are in Canada, where that day ends at about 3am. */
+const lockTz = () => (GATE && GATE.tz) || 'Pacific/Auckland';
+const lockDay = (ts) => new Intl.DateTimeFormat('en-CA', { timeZone: lockTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(ts == null ? new Date() : new Date(ts));
+const lessonLockDay = (rec) => (rec && rec.t > 1e12 ? lockDay(rec.t) : rec && typeof rec.done === 'string' ? rec.done : ''); // as the sheet counts it
+function lockEnds() {
+  // when the lock's day ends, said in this device's own time
+  const p = {};
+  new Intl.DateTimeFormat('en-GB', { timeZone: lockTz(), hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).forEach((x) => { p[x.type] = Number(x.value); });
+  const end = new Date(Date.now() + (86400 - (p.hour * 3600 + p.minute * 60 + p.second)) * 1000), m = end.getHours() * 60 + end.getMinutes();
+  return m < 2 || m > 1437 ? 'midnight' : `${fmtTime(end.getTime())} your time, when the lock's day ends`;
+}
 function lockNow() {
-  const g = GATE, t = today(), info = g.info || {};
+  const g = GATE, t = lockDay(), info = g.info || {};
   const before = !!(g.from && t < g.from);
   const known = g.today === t && info.day === t;
   const locked = !before && known && (g.open === false || (g.open == null && info.open === false));
   const live = g.live && g.live.at && Date.now() - g.live.at < 30 * 60000 ? g.live.blocked : null;
   const hand = known && !before && g.open != null && live !== null && live === g.open; // NextDNS differs from the lock's answer
+  // an answer from before the rule changed (19 December 2026) has no daily fields: read it as that rule meant it
+  const daily = info.rule === 'daily';
+  const subs = ((known ? info.subjects : []) || []).map((s) => (daily || s.error ? s
+    : Object.assign({}, s, { locks: s.behind > 0, backlog: s.behind || 0, banked: 0, didToday: 0, plan5: null })));
   // shut: what her laptop actually has now (a change Dad makes by hand in NextDNS wins until the answer next changes)
-  return { before, known, locked, shut: hand ? live : locked, live, hand, subs: (known ? info.subjects : []) || [] };
+  return { before, known, locked, shut: hand ? live : locked, live, hand, daily, subs };
 }
 const lockClass = () => { const n = lockNow(); return `card lock ${n.before || !n.known ? '' : n.shut ? 'locked' : 'open'}`; };
 function sciRow(s) {
   // science as this device has it right now, which can be newer than the lock's last look (never less than the lock saw)
   if (s.id !== 'science' || s.error || MODE !== 'student') return s;
-  const t = today(), done = Math.max(doneIds().length, s.done || 0), due = dueBy(addDays(t, -1)), tonight = dueBy(t);
-  return Object.assign({}, s, { done, behind: Math.max(0, due - done), leftTonight: Math.max(0, tonight - done) });
+  const day = lockDay(), ids = doneIds(), done = Math.max(ids.length, s.done || 0), extra = done - (s.done || 0);
+  const didToday = Math.max(s.didToday || 0, ids.filter((id) => lessonLockDay(S.lessons[id]) === day).length);
+  const short = Math.max(0, (s.dueTonight || 0) - done);
+  return Object.assign({}, s, { done, didToday, behind: Math.max(0, (s.due || 0) - done), locks: !!s.locks && !extra,
+    leftTonight: s.leftTonight && short > 0 && !didToday ? 1 : 0, backlog: Math.max(0, short - (s.today && !didToday ? 1 : 0)),
+    banked: Math.max(0, done - (s.dueTonight || 0)), plan5: s.plan5 == null ? null : s.plan5 + extra });
 }
 function lockLine(s) {
   const what = s.id === 'science' ? 'science' : 'maths';
   if (s.error) return `<li><b>${esc(s.name)}</b>: could not be checked just now, so it does not count against you. <span class="muted">${esc(s.error)}</span></li>`;
-  if (s.behind) return `<li class="behind"><b>${esc(s.name)}</b>: ${plural(s.behind, 'lesson')} to catch up${s.leftTonight > s.behind ? `, then today's ${what} lesson` : ''}</li>`;
-  if (s.leftTonight) return `<li><b>${esc(s.name)}</b>: ${s.leftTonight === 1 ? `today's ${what} lesson` : `${s.leftTonight} lessons`} still to do</li>`;
-  return `<li class="done"><b>${esc(s.name)}</b>: ${s.today ? 'done for today' : 'nothing due today'} ✓</li>`;
+  if (s.locks) return `<li class="behind"><b>${esc(s.name)}</b>: one ${what} lesson opens it</li>`;
+  if (s.leftTonight) return `<li><b>${esc(s.name)}</b>: one ${what} lesson still to do today</li>`;
+  return `<li class="done"><b>${esc(s.name)}</b>: ${s.didToday ? 'done for today' : s.today ? 'you are ahead, so nothing is needed today' : 'nothing needed today'} ✓</li>`;
+}
+const paceTxt = (n) => (n > 0 ? `${n} ahead` : n < 0 ? `${-n} behind` : 'on track');
+function rewardsHTML(ok, all) {
+  // Dad's rewards, as he set them in the maths parent view
+  const list = ((GATE && GATE.rewards) || []).filter((r) => !r.given || r.given >= addDays(today(), -30));
+  if (!list.length) return '';
+  const total = ok.reduce((a, s) => a + (s.done || 0), 0), waiting = ok.reduce((a, s) => a + (s.backlog || 0), 0);
+  const line = (r) => (r.given ? `<li class="done"><b>${esc(r.what)}</b>: given ${fmt(r.given)} ✓</li>`
+    : r.reached || (all && (r.kind === 'clear' ? waiting === 0 : total >= r.n)) ? `<li><b>${esc(r.what)}</b>: earned${r.reached ? ` on ${fmt(r.reached)}` : ''}. Ask Dad!</li>`
+    : r.kind === 'clear' ? `<li><b>${esc(r.what)}</b>: when your backlog is empty in both subjects${all ? ` (${plural(waiting, 'lesson')} to go)` : ''}</li>`
+    : `<li><b>${esc(r.what)}</b>: at ${r.n} lessons in all, maths and science together${all ? ` (you are on ${total}, ${r.n - total} to go)` : ''}</li>`);
+  return `<p class="small" style="margin-top:8px"><b>Rewards from Dad</b></p><ul class="lock-lines small">${list.map(line).join('')}</ul>`;
+}
+function lockMoreHTML(subs) {
+  // the backlog, days banked, the exam pace and Dad's rewards. None of these lock the laptop.
+  const ok = subs.filter((s) => !s.error);
+  if (!ok.length) return '';
+  const by = (k) => ok.filter((s) => s[k] > 0).map((s) => `${s.name.toLowerCase()} ${s[k]}`).join(', ');
+  const waiting = ok.reduce((a, s) => a + (s.backlog || 0), 0), banked = ok.reduce((a, s) => a + (s.banked || 0), 0);
+  const list = waiting ? `<b>Backlog: ${plural(waiting, 'lesson')}</b> (${by('backlog')}). It never locks your laptop, and any extra lesson takes one off.${banked ? ` Days banked: ${by('banked')}.` : ''}`
+    : banked ? `<b>All caught up, with days banked</b> (${by('banked')}). A banked day is one you can skip in that subject with your laptop still open.`
+    : '<b>All caught up.</b> An extra lesson now banks a day: one you can skip in that subject with your laptop still open.';
+  const pace = ok.every((s) => s.plan5 != null) ? `<p class="tiny muted">Exam pace (five lessons a week): ${ok.map((s) => `${s.name.toLowerCase()} ${paceTxt(s.plan5)}`).join(', ')}.</p>` : '';
+  return `<div class="lock-more"><p class="small">${list}</p>${pace}${rewardsHTML(ok, ok.length === subs.length)}</div>`;
 }
 function lockStatusHTML() {
-  const g = GATE, n = lockNow(), subs = n.subs.map(sciRow);
-  const left = subs.filter((s) => !s.error).reduce((a, s) => a + (s.leftTonight || 0), 0);
-  const studyToday = subs.some((s) => s.today), mathsLeft = subs.some((s) => s.id === 'maths' && (s.behind || s.leftTonight));
-  const caughtUp = n.shut && !subs.some((s) => s.behind); // her science is in, the lock has not looked again yet
+  const g = GATE, n = lockNow(), subs = n.subs.map(sciRow), ok = subs.filter((s) => !s.error);
+  const left = ok.reduce((a, s) => a + (s.leftTonight || 0), 0);
+  const need = ok.filter((s) => s.locks).map((s) => `one ${s.name.toLowerCase()} lesson`).join(' and ');
+  const mathsLeft = ok.some((s) => s.id === 'maths' && (s.locks || s.leftTonight));
   let head, body = '';
   if (n.before) {
     head = `The laptop lock starts ${fmt(g.from)}`;
-    body = "From then, each day's maths and science lesson needs doing by midnight, weekends included. If one is missed, your laptop locks the next morning until you catch up. These apps, Google and WhatsApp keep working, so you can always catch up.";
+    body = "From then, each day's maths and science lesson needs doing by midnight, weekends included. Skip a subject for a day and your laptop locks the next morning until you do one lesson in it. These apps, Google and WhatsApp keep working, so you can always do it.";
   } else if (!n.known) {
     head = 'Laptop lock'; body = gateBusy ? 'Checking today…' : 'Not checked yet today.';
   } else if (n.shut) {
     head = 'Your laptop is locked';
-    body = n.hand ? 'Dad has locked it himself for now.' : caughtUp ? 'You are caught up. It opens within a few minutes, once the sheet has your progress.' : 'Catch up and it opens again within a few minutes. These apps, Google and WhatsApp still work.';
+    body = n.hand ? 'Dad has locked it himself for now.' : !need ? 'That was the lesson it needed. It opens within a few minutes, once the sheet has your progress.'
+      : `Do ${need} and it opens within a few minutes. Your backlog does not have to be cleared first. These apps, Google and WhatsApp still work.`;
   } else {
     head = 'Your laptop is open';
-    body = n.hand && n.locked ? 'Dad has opened it for now, but you are still behind. Catch up today:'
-      : left ? 'To keep it open tomorrow, before midnight do:' : studyToday ? "Today's lessons are done, so tomorrow is open too." : 'No lessons due today.';
+    body = n.hand && n.locked && need ? `Dad has opened it for now. It still needs ${need} today.`
+      : left ? `To keep it open tomorrow, before ${lockEnds()} do:` : 'Nothing more is needed today, so tomorrow is open too.';
   }
-  const offToday = approvedOff().includes(today()) ? '<p class="small">Today is a day off, approved by Dad.</p>' : '';
+  const offToday = approvedOff().includes(lockDay()) ? '<p class="small">Today is a day off, approved by Dad.</p>' : '';
   const lines = subs.length && (n.locked || left || n.before) ? `<ul class="lock-lines small">${subs.map(lockLine).join('')}</ul>` : '';
   const canCheck = !!(COURSE.mathsApi && mathsKey());
   return `<div class="row between"><h2>${esc(head)}</h2>${n.known && !n.before ? `<span class="chip ${n.shut ? 'bad' : 'ok'}">${n.shut ? 'Locked' : 'Open'}</span>` : ''}</div>
-    <p class="small">${body}</p>${offToday}${lines}
+    <p class="small">${body}</p>${offToday}${lines}${n.known && !n.before && n.daily ? lockMoreHTML(subs) : ''}
     ${g.error && n.known ? '<p class="tiny muted">The lock could not be switched the last time it tried. It tries again every 10 minutes.</p>' : ''}
     <div class="row between lock-foot"><span class="tiny muted">Checked ${g.infoAt ? ago(g.infoAt) : 'not yet'}${g.infoAt && Date.now() - g.infoAt > 30 * 60000 ? ' (could be out of date)' : ''}</span>
       <span class="row">${mathsLeft || !canCheck ? '<a class="btn small ghost" href="/maths/">Open maths</a>' : ''}${canCheck ? `<button class="btn small soft" data-action="gate-check" ${gateBusy ? 'disabled' : ''}>${gateBusy ? 'Checking…' : 'Check now'}</button>` : ''}</span></div>
@@ -708,26 +753,26 @@ function lockCard() {
   if (!lockOn()) return '';
   return `<div class="${lockClass()}"><div id="lock-status">${lockStatusHTML()}</div>
     <div class="ask-off"><a class="link small" href="/maths/">Need a day off? Ask Dad in the maths app</a>
-      <p class="tiny muted" style="margin-top:2px">Days off go through Dad now. Once he approves one, it is a day off in both apps and your laptop stays open.</p></div></div>`;
+      <p class="tiny muted" style="margin-top:2px">Days off go through Dad now. Once he approves one, it is a day off in both apps and your laptop stays open. A day you have banked needs no asking: just skip it.</p></div></div>`;
 }
 function lockSummary() {
   if (!lockOn()) return 'Not switched on';
   const n = lockNow();
   if (n.before) return `Starts ${fmt(GATE.from, true)}`;
   if (!n.known) return 'Not checked yet today';
-  const subs = n.subs.map((s) => `${s.name.toLowerCase()} ${s.error ? 'not checked' : s.behind ? `${s.behind} behind` : 'up to date'}`).join(', ');
+  const subs = n.subs.map((s) => `${s.name.toLowerCase()} ${s.error ? 'not checked' : s.locks ? 'skipped a day' : s.backlog ? `${s.backlog} in the backlog` : 'up to date'}`).join(', ');
   return `${n.shut ? 'Locked' : 'Open'} (${subs}), checked ${fmtTime(GATE.infoAt)}${n.hand ? '; changed by hand in NextDNS' : ''}`;
 }
 function lockDoneLine() {
-  // on a lesson's Done screen: what today's work means for tomorrow
+  // on a lesson's Done screen: what this lesson means for the lock
   if (!lockOn()) return '';
-  const t = today(), n = lockNow(), sciLeft = Math.max(0, dueBy(t) - doneIds().length);
-  const m = n.subs.find((s) => s.id === 'maths'), mathsLeft = m && !m.error ? m.leftTonight || 0 : 0;
-  const msg = sciLeft ? `Your laptop needs ${plural(sciLeft, 'more science lesson')} today to stay open tomorrow.`
-    : mathsLeft ? `Science is done for today. Maths still needs ${mathsLeft === 1 ? "today's lesson" : `${mathsLeft} lessons`} to keep your laptop open tomorrow.`
-    : n.shut ? 'Science is caught up. Your laptop opens within a few minutes, once the sheet has your progress.'
+  const n = lockNow(), subs = n.subs.map(sciRow), me = subs.find((s) => s.id === 'science' && !s.error), m = subs.find((s) => s.id === 'maths' && !s.error);
+  const other = m && m.locks ? 'Your laptop still needs one maths lesson to open.' : m && m.leftTonight ? 'One maths lesson today keeps it open tomorrow too.' : '';
+  const first = n.shut && !n.hand && !other ? 'That science lesson is what your laptop needed. It opens within a few minutes, once the sheet has your progress.'
     : 'Science is done for today, so it will not lock your laptop tomorrow.';
-  return `<div class="callout ${sciLeft || mathsLeft ? 'remember' : 'tip'}" style="text-align:left">${msg}</div>`;
+  const more = !me || !n.daily ? '' : me.backlog ? ` ${plural(me.backlog, 'science lesson')} still in your backlog: another lesson today takes one off.`
+    : me.banked ? ` You have ${plural(me.banked, 'science day')} banked.` : '';
+  return `<div class="callout ${other ? 'remember' : 'tip'}" style="text-align:left">${first}${other ? ` ${other}` : ''}${more}</div>`;
 }
 function lessonsSinceQuiz() {
   const last = (S.quizzes || []).slice(-1)[0]; // a monthly test counts as that week's quiz
@@ -1571,7 +1616,7 @@ function renderParent() {
     <div class="card quiet small">${hasProgress(cached.state) ? `Last saved from ${esc(st.profile.name || 'Isla')}'s phone <b>${ago(synced)}</b>${synced ? ` (${fmt(isoDate(new Date(synced)))} ${fmtTime(synced)})` : ''}.` : 'Connected, but nothing from Isla\'s phone yet. Her progress appears here after her first check-up or lesson with the app linked.'}
       ${stale ? `<br><span class="chip warn" style="margin-top:6px">Could not refresh since ${fmtTime(cached.fetchedAt)}</span>` : `<br><span class="muted">Checked ${ago(cached.fetchedAt)}. Updates itself every few minutes.</span>`}
       <div class="row" style="margin-top:10px"><button class="btn small soft" data-action="parent-refresh">Refresh now</button></div></div>
-    ${lockOn() ? `<div class="card quiet small">Laptop lock: <b>${esc(lockSummary())}</b>.<br><span class="muted">Days off and the rest of the lock are in the maths parent view.</span></div>` : ''}
+    ${lockOn() ? `<div class="card quiet small">Laptop lock: <b>${esc(lockSummary())}</b>.<br><span class="muted">Days off, rewards and the rest of the lock are in the maths parent view.</span></div>` : ''}
     <div class="section">${hasProgress(cached.state) ? progressHTML(st, true) : ''}</div>`;
 }
 async function parentFetch(loud) {
