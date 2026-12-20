@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261220-150236';
+const VERSION = '20261221-095921';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -62,6 +62,11 @@ function guard(fn) {
   };
 }
 function report(e) { console.error(e); toast('Something went wrong: ' + (e && e.message ? e.message : e)); }
+
+// The rewards layer (points, the lucky dip, the slalom: projects/learning-rewards/isla/fun.js, built in as fun.js).
+// Lessons never depend on it: every call goes through here, and a missing file or a fault inside it gives nothing.
+const fun = (name, ...args) => { try { return typeof FUN !== 'undefined' && FUN[name] ? FUN[name](...args) : ''; } catch (e) { console.error(e); return ''; } };
+const funParent = (st) => { const line = fun('parentLine', st); return line ? `<div class="card small" style="margin-bottom:14px">${esc(line)}</div>` : ''; };
 
 async function loadJSON(url) {
   const r = await fetch(url, { cache: 'no-cache' });
@@ -352,6 +357,7 @@ function mergeStates(a, b) {
   base.followups = union(base.followups, other.followups);
   base.opens = union(base.opens, other.opens);
   base.help = union(base.help, other.help);
+  { const f = fun('merge', base.fun, other.fun) || base.fun || other.fun; if (f) base.fun = f; } // her rewards: everything from both copies
   for (const [k, c] of Object.entries(other.checkups || {})) if (!base.checkups[k] || (c.t || 0) > (base.checkups[k].t || 0)) base.checkups[k] = c;
   base.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
   return base;
@@ -507,6 +513,7 @@ function route() {
   window.scrollTo(0, 0);
   loadGate(); // the maths app may have heard something newer about the lock
   if (MODE === 'parent') return renderParent();
+  fun('sync'); if (page !== 'fun') fun('stop'); // her rewards: catch up with the other app's copy; a slalom run ends when she leaves its page
   if (updateWaiting && ['today', 'plan', 'progress', 'settings', ''].includes(page)) { location.reload(); return; }
   if (!['lesson', 'review', 'quiz', 'checkup', 'test'].includes(page)) RUN = null;
   switch (page) {
@@ -518,6 +525,8 @@ function route() {
     case 'quiz': return guard(openQuiz)();
     case 'checkup': return guard(openCheckup)(arg);
     case 'test': return guard(openTest)(arg);
+    case 'fun': if (typeof FUN !== 'undefined') { setTab('today'); return fun('page'); } // the slalom and its gear; without the file, Today
+    // falls through
     default: setTab('today'); return renderToday();
   }
 }
@@ -597,7 +606,7 @@ function renderToday() {
       <p class="sub">${fmt(t)} ${statusChip()}</p></section>
     ${lockCard()}
     ${streakCard()}
-    ${main}${helpTodayCard()}${checkCard}${testCard}${quizCard}
+    ${main}${helpTodayCard()}${checkCard}${testCard}${quizCard}${fun('todayCard')}
     <div class="kpis section">
       <div class="kpi"><b>${s.done}</b><span>of ${COURSE.lessons.length} lessons</span></div>
       <div class="kpi"><b>${wk.done}${wk.planned ? '/' + wk.planned : ''}</b><span>this week</span></div>
@@ -1104,6 +1113,7 @@ function renderDone(lesson) {
       ${streakNote(RUN.streakBefore)}
       ${RUN.repeat ? '' : lockDoneLine()}
     </div>
+    ${fun('doneCard', lesson.id, !!RUN.repeat)}
     ${bookPractice(lesson.id)}
     <div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>
     ${next && next.ready && !RUN.repeat ? `<p class="small muted" style="margin-top:14px;text-align:center">Next time: ${esc(next.title)}</p>` : ''}`;
@@ -1124,6 +1134,7 @@ function finishLesson(lesson, right, ex, exOf) {
   S.sessions.push({ id: uid(), t: Date.now(), date: t, kind: 'lesson', lesson: lesson.id, check: right, checkOf: lesson.check.length,
     exam: ex, examOf: exOf, minutes, review: RUN.review || null,
     levels: (RUN.levelMs || [0, 0, 0]).map((ms) => Math.round(ms / 1000)), back: RUN.back || 0 }); // seconds on each level
+  fun('onLesson', lesson.id, right, lesson.check.length); // points, a lucky dip and slalom runs for a lesson done
   save();
 }
 
@@ -1298,6 +1309,7 @@ function renderQuiz() {
     const rec = { id: uid(), t: Date.now(), date: today(), kind: 'week', score, of: n, lessons: r.lessons, noLesson: !lessonWaiting() };
     if (r.minutes) rec.minutes = r.minutes;
     S.quizzes.push(rec);
+    fun('onExam', rec.lessons && rec.lessons.length ? rec.lessons[rec.lessons.length - 1] : rec.id, rec.score, rec.of); // points for a mini exam
     // each miss is logged as before (so "missed on two different days" still asks for help) and comes back in her reviews
     r.qs.forEach((x, i) => {
       const ok = right(x, i);
@@ -1526,7 +1538,7 @@ function progressHTML(st, parent) {
   const sessions = (st.sessions || []).filter((x) => x.kind === 'lesson').slice(-8).reverse();
   const chip = statusChip(st);
   const cu = ['biology', 'chemistry', 'physics'].map((k) => ({ k, c: st.checkups[k] }));
-  return `
+  return `${parent ? funParent(st) : ''}
     <div class="kpis">
       <div class="kpi"><b>${s.done}</b><span>of ${COURSE.lessons.length} lessons</span></div>
       <div class="kpi"><b>${wk.done}${wk.planned ? '/' + wk.planned : ''}</b><span>this week</span></div>

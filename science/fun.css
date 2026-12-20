@@ -1,0 +1,50 @@
+/* Isla's rewards: the points card, the lucky dip, the slalom page and its gear (fun.js).
+   One copy for both apps. Uses the apps' own colours (--accent, --panel, --line and so on) and nothing else from them. */
+.fun-card, .fun-today { margin-top: 14px; }
+.fun-card { text-align: center; }
+.fun-big { font-size: 2.2rem; font-weight: 850; line-height: 1.15; color: var(--accent); text-align: center; }
+.fun-lines { list-style: none; margin: 10px auto 0; padding: 0; max-width: 340px; text-align: left; font-size: .9rem; }
+.fun-lines li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.fun-lines li:last-child { border-bottom: 0; }
+.fun-sub { margin-top: 16px; font-weight: 750; }
+.fun-dip { display: flex; justify-content: center; gap: 12px; margin-top: 10px; }
+.fun-dipcard { display: flex; align-items: center; justify-content: center; width: 78px; height: 104px; border-radius: 14px; border: 2px solid var(--accent); background: var(--soft); color: var(--accent-2); font: inherit; font-size: 1.5rem; font-weight: 850; }
+button.fun-dipcard { cursor: pointer; transition: transform .12s ease; }
+button.fun-dipcard:hover, button.fun-dipcard:focus-visible { transform: translateY(-4px); }
+.fun-dipcard.won { background: var(--accent); color: var(--accent-ink); animation: fun-pop .35s ease; }
+.fun-dipcard.other { border-color: var(--line); background: var(--panel-2); color: var(--dim); font-size: 1.15rem; }
+@keyframes fun-pop { 0% { transform: scale(.7); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+.fun-card .step-nav { justify-content: center; }
+.fun-card .step-nav .btn { flex: 0 1 240px; }
+.fun-row { display: flex; align-items: center; gap: 14px; }
+.fun-ico { flex: 0 0 46px; }
+.fun-ico svg { display: block; width: 46px; height: 46px; }
+.fun-grow { flex: 1; min-width: 0; }
+.fun-row .btn { flex: 0 0 auto; }
+
+.fun-game { padding: 12px; }
+.fun-stage { display: flex; justify-content: center; }
+#fun-cv { display: block; border-radius: 14px; border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; max-width: 100%; }
+#fun-cv.run { cursor: crosshair; }
+#fun-panel { margin-top: 12px; text-align: center; }
+#fun-panel .fun-lines { margin-bottom: 12px; }
+.fun-start { width: 100%; max-width: 340px; min-height: 52px; font-size: 1.05rem; }
+.fun-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.fun-chip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; min-height: 38px; padding: 0 14px; font: inherit; font-size: .9rem; font-weight: 650; cursor: pointer; }
+.fun-chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.fun-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.fun-item { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 2px solid var(--line); border-radius: 14px; padding: 10px 6px; background: var(--panel-2); color: var(--ink); font: inherit; text-align: center; cursor: pointer; }
+.fun-item b { font-size: .86rem; line-height: 1.25; }
+.fun-item.on { border-color: var(--accent); background: var(--soft); }
+.fun-item.locked .fun-prev { filter: grayscale(.8); opacity: .65; }
+.fun-prev svg { display: block; width: 56px; height: 56px; }
+.fun-price { font-size: .84rem; font-weight: 800; color: var(--accent-2); }
+.fun-price.short { color: var(--dim); font-weight: 650; }
+.fun-tag { font-size: .76rem; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: var(--line); color: var(--dim); }
+.fun-tag.on { background: var(--accent); color: var(--accent-ink); }
+.fun-tag.buy { background: var(--ink); color: var(--panel); }
+.fun-tag.lock { background: var(--warn-soft); color: var(--warn); }
+@media (max-width: 420px) {
+  .fun-dipcard { width: 68px; height: 92px; }
+  .fun-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+}
