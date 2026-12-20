@@ -44,6 +44,10 @@ button.fun-dipcard:hover, button.fun-dipcard:focus-visible { transform: translat
 .fun-tag.on { background: var(--accent); color: var(--accent-ink); }
 .fun-tag.buy { background: var(--ink); color: var(--panel); }
 .fun-tag.lock { background: var(--warn-soft); color: var(--warn); }
+.fun-item { position: relative; }
+.fun-new { display: inline-block; font-size: .68rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; border-radius: 999px; padding: 2px 8px; background: var(--accent); color: var(--accent-ink); }
+.fun-new.corner { position: absolute; top: 6px; left: 6px; }
+.fun-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #f2b632; margin-left: 6px; vertical-align: middle; }
 @media (max-width: 420px) {
   .fun-dipcard { width: 68px; height: 92px; }
   .fun-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }

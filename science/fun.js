@@ -17,7 +17,11 @@
    - Never write to anything outside S.fun and LS_FUN. Lessons, streaks, the plan and the laptop lock never read this.
    - Never change or remove a gear id or an earn id that has shipped: she may own it.
    - merge() must stay order-free: merge(a, b) and merge(b, a) give the same thing, and merging twice changes nothing.
-   - No regex lookbehind, no dependencies, no network calls. An older iPhone has to run it. */
+   - No regex lookbehind, no dependencies, no network calls. An older iPhone has to run it.
+   - The weekly agent may ONLY add lines to GEAR, one piece of gear to a line, each with since: 'YYYY-MM-DD' (the day
+     it was added: for two weeks it carries a New tag and is named on her Today card). Every other line of this file,
+     and every GEAR line that has shipped, is pinned by projects/learning-rewards/tools/check_rewards.js, which must
+     pass before anything is published. A change to the code itself is made in a session with Dad, who then re-pins it. */
 'use strict';
 
 const FUN = (() => {
@@ -58,6 +62,9 @@ const FUN = (() => {
   GEAR.forEach((g) => { GEAR_BY[g.id] = g; });
   const KINDS = [['suit', 'Suits'], ['helmet', 'Helmets'], ['trail', 'Trails'], ['theme', 'Courses']];
   const START = { suit: 'suit-red', helmet: 'helmet-white', trail: 'trail-tracks', theme: 'theme-day' };
+  // gear added in the last two weeks carries a New tag (a day early is fine: the agent works on New Zealand time)
+  const NEW_DAYS = 14;
+  const isNew = (g) => { if (!g.since) return false; const d = Math.round((Date.parse(today()) - Date.parse(g.since)) / 864e5); return d >= -1 && d < NEW_DAYS; };
 
   let F = null;   // the rewards state: see blank()
   let G = null;   // the run on screen
@@ -219,8 +226,10 @@ const FUN = (() => {
     const left = runsLeft(), behind = backlog();
     const line = left ? `<b>${plural(left, 'slalom run')} ready.</b> ${nice(points())} points to spend on gear.`
       : `Each lesson earns ${RUNS_PER_LESSON} slalom runs and a lucky dip. ${nice(points())} points so far.`;
+    const fresh = GEAR.filter((g) => isNew(g) && !owns(g.id));
+    const newLine = fresh.length ? `<p class="small"><span class="fun-new">New</span> ${fresh.slice(0, 3).map((g) => `<b>${esc(g.name)}</b>`).join(', ')}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ''} in the gear shop.</p>` : '';
     return `<div class="card fun-today"><div class="fun-row"><span class="fun-ico">${skierSVG(worn('suit'), worn('helmet'))}</span>
-      <div class="fun-grow"><p>${line}</p><p class="small muted">${behind ? `Lessons pay double once your backlog (${behind}) is clear.` : 'You are up to date, so lessons pay double.'}</p></div>
+      <div class="fun-grow"><p>${line}</p><p class="small muted">${behind ? `Lessons pay double once your backlog (${behind}) is clear.` : 'You are up to date, so lessons pay double.'}</p>${newLine}</div>
       <a class="btn small ${left ? '' : 'soft'}" href="#/fun">${left ? 'Slalom' : 'Gear'}</a></div></div>`;
   }
   // one line for the parent view
@@ -256,8 +265,9 @@ const FUN = (() => {
         : UI.arm === g.id ? '<span class="fun-tag buy">Tap again to buy</span>'
         : locked ? `<span class="fun-tag lock">${g.streak}-day streak</span><span class="fun-price short">${nice(g.price)}</span>`
         : `<span class="fun-price${short ? ' short' : ''}">${nice(g.price)} points</span>`;
-      return `<button type="button" class="fun-item${on ? ' on' : ''}${locked ? ' locked' : ''}" data-fun="gear" data-id="${g.id}"><span class="fun-prev">${gearSVG(g)}</span><b>${esc(g.name)}</b>${foot}</button>`;
+      return `<button type="button" class="fun-item${on ? ' on' : ''}${locked ? ' locked' : ''}" data-fun="gear" data-id="${g.id}">${!mine && isNew(g) ? '<span class="fun-new corner">New</span>' : ''}<span class="fun-prev">${gearSVG(g)}</span><b>${esc(g.name)}</b>${foot}</button>`;
     }).join('');
+    const newIn = {}; GEAR.forEach((g) => { if (isNew(g) && !owns(g.id)) newIn[g.kind] = true; });
     const res = UI.result;
     app().innerHTML = `<section class="hello"><h1>Slalom</h1><p class="sub">Your reward for lessons done. Level ${F.rank} course${F.best ? ` · best score ${nice(F.best.s)}` : ''}</p></section>
       <div class="card fun-game"><div class="fun-stage"><canvas id="fun-cv" data-fun="slope" width="${W}" height="${H}" aria-label="Slalom course. Tap it to start a run."></canvas></div>
@@ -265,7 +275,7 @@ const FUN = (() => {
       <div class="card"><h2>${nice(pts)} points</h2>
         <p class="small">A lesson is ${PTS.lesson} points, plus ${PTS.sharp} for a sharp quick check, plus a lucky dip. A mini exam is ${PTS.exam}, plus ${PTS.examSharp} for 8 out of 10 or better. ${behind ? `<b>All of it doubles once your backlog (${behind}) is clear.</b>` : '<b>You are up to date, so all of it counts double.</b>'}</p>
         <p class="small muted" style="margin-top:6px">A finished run is ${PTS.finish} points, a clean run ${PTS.clean} more, and beating your best of the day ${PTS.better} more. Maths and science share the same points and gear.</p></div>
-      <div class="card"><h2>Gear</h2><div class="fun-chips" role="group" aria-label="Kinds of gear">${KINDS.map(([k, n]) => `<button type="button" class="fun-chip${UI.kind === k ? ' on' : ''}" data-fun="kind" data-k="${k}" aria-pressed="${UI.kind === k}">${n}</button>`).join('')}</div>
+      <div class="card"><h2>Gear</h2><div class="fun-chips" role="group" aria-label="Kinds of gear">${KINDS.map(([k, n]) => `<button type="button" class="fun-chip${UI.kind === k ? ' on' : ''}" data-fun="kind" data-k="${k}" aria-pressed="${UI.kind === k}">${n}${newIn[k] ? '<i class="fun-dot" title="Something new"></i>' : ''}</button>`).join('')}</div>
         <div class="fun-grid">${shelf}</div>
         <p class="tiny muted" style="margin-top:10px">Tap gear that is yours to use it. Tap a price to buy, then tap again to say yes. Streak gear opens while your streak is that long, and stays yours once bought.</p></div>
       <div class="step-nav"><a class="btn ghost" href="#/today">Back to Today</a></div>`;
@@ -562,5 +572,8 @@ const FUN = (() => {
   window.addEventListener('resize', guardFun(() => { if (onPage() && document.getElementById('fun-cv')) { fit(); if (!G) drawIdle(); } }));
 
   return { merge, sync, onLesson, onExam, doneCard, todayCard, parentLine, page, stop,
-    _test: { buildCourse, points: () => points(), runsLeft: () => runsLeft(), state: () => F, game: () => G, GEAR, PTS, DIP, GATES } };
+    _test: { buildCourse, points: () => points(), runsLeft: () => runsLeft(), state: () => F, game: () => G, GEAR, PTS, DIP, GATES, isNew,
+      // for tools/check_rewards.js: the numbers that must not drift, and a picture of one piece of gear
+      rules: { RUNS_PER_LESSON, RUN_BAG, MAX_RANK, RANK_UP_AT, NEW_DAYS, START, KINDS: KINDS.map((k) => k[0]) },
+      picture: (g) => { const keep = F; F = F || blank(); try { return gearSVG(g); } finally { F = keep; } } } };
 })();
