@@ -57,6 +57,9 @@ const FUN = (() => {
     { id: 'theme-sunset', kind: 'theme', name: 'Sunset run', price: 500, t: { snow: '#fde8de', shade: '#f6cfc0', tree: '#5a3d52', ink: '#3a2233', hud: 'rgba(255,244,238,.88)' } },
     { id: 'theme-night', kind: 'theme', name: 'Night slalom', price: 900, t: { snow: '#1c2942', shade: '#27375a', tree: '#0e1c2c', ink: '#eaf1ff', hud: 'rgba(16,24,44,.82)', night: true } },
     { id: 'theme-aurora', kind: 'theme', name: 'Aurora night', price: 1400, t: { snow: '#16233c', shade: '#203354', tree: '#0b1826', ink: '#eaf1ff', hud: 'rgba(12,20,38,.82)', night: true, aurora: true }, streak: 10 },
+    { id: 'suit-holly', kind: 'suit', name: 'Holly green', price: 300, col: '#1f7a4a', since: '2026-12-21' },
+    { id: 'trail-tinsel', kind: 'trail', name: 'Tinsel', price: 450, cols: ['#e2483d', '#e9b949', '#2e9e5b'], since: '2026-12-21' },
+    { id: 'theme-eve', kind: 'theme', name: 'Christmas Eve', price: 1000, t: { snow: '#1a2640', shade: '#253556', tree: '#2a8a55', ink: '#fff3e2', hud: 'rgba(20,24,44,.82)', night: true }, streak: 7, since: '2026-12-21' },
   ];
   const GEAR_BY = {};
   GEAR.forEach((g) => { GEAR_BY[g.id] = g; });
