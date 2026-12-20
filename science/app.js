@@ -2,7 +2,7 @@
    Everything works offline. Progress lives on the phone and is copied to a Google Sheet when online. */
 'use strict';
 
-const VERSION = '20261219-132909';
+const VERSION = '20261220-150236';
 const LS_STATE = 'isla-science-v1';
 const LS_KEY = 'isla-science-key';
 const LS_PARENT = 'isla-science-parent';
@@ -15,7 +15,7 @@ const LS_MATHS_PARENT = 'isla-maths-parent';
 const INTERVALS = [1, 3, 7, 14, 30, 60]; // days until an item comes back, by box
 const REVIEW_LIMIT = 8;
 const QUIZ_SIZE = 10;
-const QUIZ_OLDER = 4; // weekly quiz questions from older lessons, the ones she finds hardest first
+const QUIZ_OLDER = 4; // mini exam questions from older lessons, the ones she finds hardest first
 
 let COURSE = null, S = null, MODE = 'student', RUN = null, CHECKUPS = null, GATE = null;
 const LESSONS = {}, TESTS = {};
@@ -196,7 +196,7 @@ function projection(st = S) {
 }
 /* ---------------- streak ----------------
    A day counts when Isla does a new lesson or a monthly test. When no new lesson is waiting for her (the next
-   one is still being written, or the course is finished), her review or weekly quiz counts instead.
+   one is still being written, or the course is finished), her review or mini exam counts instead.
    Weekends, days off, breaks and days before the plan starts never break the run, and a session on one of them
    adds a bonus day. Worked out from her history each time, so it is the same on every device. */
 const STREAK_MILESTONES = { 5: 'The habit is forming.', 10: 'Double figures.', 15: '', 20: 'This is a real habit now.', 25: '', 30: '', 40: '', 50: 'That is serious consistency.', 60: '', 75: '', 100: 'One hundred. That is how exams get won.', 125: '', 150: '' };
@@ -460,7 +460,7 @@ function buildSummary(st) {
     ['Finish date at this pace', p.finish ? `${fmt(p.finish, true)} (target ${fmt(COURSE.target, true)})` : '-'],
     ['Quick-check score, last 10 lessons', sc.check === null ? '-' : `${sc.check}%`],
     ['Exam questions (self-marked), last 10', sc.exam === null ? '-' : `${sc.exam}%`],
-    ['Last weekly quiz', quiz ? `${quiz.score}/${quiz.of} on ${fmt(quiz.date)}` : '-'],
+    ['Last mini exam', quiz ? `${quiz.score}/${quiz.of} on ${fmt(quiz.date)}` : '-'],
     ['Last monthly test', mt ? `${mt.title}: ${mt.score}/${mt.of} (${pct(mt.score, mt.of)}%) on ${fmt(mt.date)}` : 'None yet'],
     ['Next monthly test', due ? `${due.title}: ready now` : nt ? `${nt.title}${ntDate ? `, planned for ${fmt(ntDate, true)}` : ''}` : '-'],
     ['Biology lessons', `${subj.Biology.done} of ${subj.Biology.total}`],
@@ -490,7 +490,7 @@ function buildSummary(st) {
   const checkups = Object.entries(st.checkups || {}).map(([k, c]) => [fmt(c.date, true), k, `${c.score}/${c.of}`, checkupGaps(c).join('; ')]);
   const quizzes = (st.quizzes || []).slice().reverse().map((q) => (q.kind === 'month'
     ? [fmt(q.date, true), q.title || 'Monthly test', `${q.score}/${q.of} (${pct(q.score, q.of)}%): multiple choice ${q.mcq}/${q.mcqOf}, written ${q.written}/${q.writtenOf}`]
-    : [fmt(q.date, true), 'Weekly quiz', `${q.score}/${q.of}`]));
+    : [fmt(q.date, true), 'Mini exam', `${q.score}/${q.of}`]));
   const flags = (st.flags || []).slice().reverse().map((f) => [fmt(f.date, true), f.lesson, f.where, f.note]);
   return { summary, sessions, checkups, quizzes, flags };
 }
@@ -559,7 +559,7 @@ function renderToday() {
       ${(next.book || []).filter((r) => !r.extra).length ? `<p class="tiny muted" style="margin-top:4px">In your book: ${(next.book || []).filter((r) => !r.extra).map((r) => `${esc(r.title)}, ${pagesTxt(r)}`).join(', and ')}</p>` : ''}
       ${note ? `<p class="small" style="margin-top:8px">${note}</p>` : ''}
       <ol class="small" style="margin-top:10px">
-        ${quiz ? `<li>Weekly quiz: ${QUIZ_SIZE} questions on your last few lessons and the older ones you have found harder (about 8 minutes)</li>`
+        ${quiz ? `<li>Mini exam: ${QUIZ_SIZE} questions on your last few lessons and the older ones you have found harder, marked at the end (about 10 minutes)</li>`
           : rev ? `<li>Review: ${rev} questions on earlier lessons (about ${Math.max(2, Math.round(rev * 0.4))} minutes)</li>` : ''}
         <li>New lesson: Plain English, Exam level, In depth</li>
         <li>Five quick questions and one exam question</li>
@@ -583,14 +583,14 @@ function renderToday() {
     const draft = testDraft(), going = draft && draft.id === tdue.id && draft.stage !== 'intro';
     testCard = `<div class="card feature"><div class="step-label">Monthly test</div><h2>${esc(tdue.title)} is ready</h2>
       <p class="small">The real exam format: multiple choice first, then written questions you mark yourself. ${tdue.marks} marks, about ${tdue.minutes} minutes. Best done in one go, with no notes. A calculator is fine.</p>
-      <p class="small muted" style="margin-top:6px">It covers ${esc(tdue.covers ? tdue.covers.charAt(0).toLowerCase() + tdue.covers.slice(1) : 'this month\'s lessons')}, and counts as this week's quiz.</p>
+      <p class="small muted" style="margin-top:6px">It covers ${esc(tdue.covers ? tdue.covers.charAt(0).toLowerCase() + tdue.covers.slice(1) : 'this month\'s lessons')}, and stands in for your next mini exam.</p>
       <a class="btn small" style="margin-top:12px" href="#/test/${tdue.id}">${going ? 'Carry on with the test' : 'Start the test'}</a></div>`;
   }
   const sinceQuiz = lessonsSinceQuiz();
-  // while a monthly test is waiting it stands in for the weekly quiz, so there are never two tests at once
-  const quizCard = quizReady() ? `<div class="card"><h2>Weekly quiz ready</h2>
-      <p class="small">${QUIZ_SIZE} mixed questions on your last ${sinceQuiz.length} lessons, plus older topics you have found harder. About 8 minutes. It comes before your next new lesson.</p>
-      <a class="btn soft small" style="margin-top:12px" href="#/quiz">Start the quiz</a></div>` : '';
+  // while a monthly test is waiting it stands in for the mini exam, so there are never two tests at once
+  const quizCard = quizReady() ? `<div class="card"><h2>Mini exam ready</h2>
+      <p class="small">${QUIZ_SIZE} multiple choice questions on your last ${sinceQuiz.length} lessons, plus older topics you have found harder. Answers are shown at the end, like the real thing. About 10 minutes. It comes before your next new lesson.</p>
+      <a class="btn soft small" style="margin-top:12px" href="#/quiz">Start the mini exam</a></div>` : '';
   const p = projection(), wk = weekCount();
   app().innerHTML = `
     <section class="hello"><h1>Kia ora, ${esc(S.profile.name || 'Isla')}</h1>
@@ -790,7 +790,7 @@ async function startSession() {
 }
 async function preLesson(target) {
   // Andrew (8 December 2026): lots of going back over what she has learned. So before every new lesson, however she
-  // gets to it: the weekly quiz when it is ready, otherwise the review that is due. Returns false when neither is.
+  // gets to it: the mini exam when it is ready, otherwise the review that is due. Returns false when neither is.
   if (quizReady()) { RUN = { kind: 'pre-quiz', then: target }; go('#/quiz'); return true; }
   const due = dueItems();
   if (!due.length) return false;
@@ -1099,7 +1099,7 @@ function renderDone(lesson) {
   const msg = right === 5 ? 'Five out of five. Excellent.' : right >= 4 ? 'Strong work.' : right >= 3 ? 'Good. The ones you missed will come back in your reviews.' : 'That one was hard. The questions you missed come back tomorrow, which is exactly how it sticks.';
   return `<div class="card feature" style="text-align:center">
       <div class="big-score">${right}/5</div><p class="muted">quick check</p>
-      <p style="margin-top:8px"><b>${ex}/${exOf}</b> on the exam question${lesson.examQs.length > 1 ? 's' : ''}${RUN.review ? ` · ${RUN.review.quiz ? 'weekly quiz' : 'review'} ${RUN.review.score}/${RUN.review.of}` : ''}</p>
+      <p style="margin-top:8px"><b>${ex}/${exOf}</b> on the exam question${lesson.examQs.length > 1 ? 's' : ''}${RUN.review ? ` · ${RUN.review.quiz ? 'mini exam' : 'review'} ${RUN.review.score}/${RUN.review.of}` : ''}</p>
       <p style="margin-top:12px">${RUN.repeat ? 'Practice run done. Your saved scores have not changed.' : msg}</p>
       ${streakNote(RUN.streakBefore)}
       ${RUN.repeat ? '' : lockDoneLine()}
@@ -1221,7 +1221,14 @@ function renderReview() {
   }
 }
 
-/* ---------------- weekly quiz ---------------- */
+/* ---------------- mini exam (the weekly quiz until 20 December 2026) ----------------
+   Andrew (20 December 2026): after every fifth lesson, a 10-minute review of those lessons as a mini exam. The quiz
+   that was already here showed right or wrong after each answer. Now nothing is shown until the end, like the
+   monthly test and the real multiple choice paper: she can go back and change an answer, then the score and the
+   explanation for every miss come together. Four of the ten questions still come from older lessons, the ones she
+   has found hardest first. It is saved as before (kind 'week' in S.quizzes), so the sheet, the streak and the lock
+   are unchanged. One in progress is held in memory only: leaving the page starts a fresh one next time, and its
+   first screen says so. */
 async function openQuiz() {
   if (!RUN || RUN.kind !== 'quiz') {
     const then = RUN && RUN.kind === 'pre-quiz' ? RUN.then : null; // on the way to a new lesson
@@ -1253,44 +1260,65 @@ async function openQuiz() {
       return { key: `${p.id}:q${p.i}`, lesson: p.id, q: p.q.q, options: order.map((k) => p.q.options[k]), answer: order.indexOf(p.q.answer), why: p.q.why,
         more: p.q.more, twin: twinFor(p.q.twin), older: !p.recent };
     });
-    RUN = { kind: 'quiz', qs, i: 0, picks: [], lessons: recent, ui: [], guessed: [], then };
+    RUN = { kind: 'quiz', qs, i: 0, picks: [], lessons: recent, then, stage: 'intro', started: null };
   }
   renderQuiz();
 }
 function renderQuiz() {
-  const r = RUN, q = r.qs[r.i];
-  const head = `<div class="run-head"><div class="row between"><a class="back" href="#/today">← Today</a><span class="chip acc">Weekly quiz</span></div>
-    <h1>Weekly quiz</h1><div class="dots">${r.qs.map((_, i) => `<i class="${i < r.i ? 'done' : i === r.i ? 'on' : ''}"></i>`).join('')}</div></div>`;
-  if (!q) {
-    const score = r.qs.filter((x, i) => r.picks[i] === x.answer).length;
-    if (!r.saved) {
-      r.saved = true; r.streakBefore = streakInfo();
-      S.quizzes.push({ id: uid(), t: Date.now(), date: today(), kind: 'week', score, of: r.qs.length, lessons: r.lessons, noLesson: !lessonWaiting() });
-      r.qs.forEach((x, i) => { if (r.picks[i] !== x.answer) scheduleItem(x.key, false); else if ((r.guessed || [])[i]) markGuessed(x.key); });
-      save();
-    }
-    const wrong = r.qs.map((x, i) => ({ x, p: r.picks[i] })).filter((o) => o.p !== o.x.answer);
-    const firstW = firstPerLesson(wrong, (o) => o.x.lesson);
-    app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${score}/${r.qs.length}</div>
-      <p class="muted">${score >= 8 ? 'Excellent. That is real learning.' : score >= 6 ? 'Solid. The misses are now in your review.' : 'The ones you missed come back in your reviews from tomorrow.'}</p>${streakNote(r.streakBefore)}</div>
-      ${wrong.length ? `<div class="section"><h2>Worth another look</h2><ul class="result-list">${wrong.map((o, k) => `<li><div><b>${o.x.q}</b></div>
-        <div class="small" style="margin-top:4px">Answer: ${o.x.options[o.x.answer]}</div><div class="small muted" style="margin-top:4px">${o.x.why}</div>
-        ${firstW[k] ? explainSimply(o.x.lesson, true) : ''}</li>`).join('')}</ul></div>` : ''}
-      ${r.then ? `<p style="margin-top:14px;text-align:center">Now for today's new lesson.</p><div class="step-nav"><button class="btn" data-action="quiz-continue">Carry on →</button></div>`
-        : '<div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>'}`;
+  CUR_UI = null; CUR_Q = null;
+  const r = RUN, n = r.qs.length, q = r.qs[r.i];
+  const head = `<div class="run-head"><div class="row between"><a class="back" href="#/today">← Today</a><span class="chip acc">Mini exam</span></div>
+    <h1>Mini exam</h1>${r.stage === 'intro' ? '' : `<div class="dots">${r.qs.map((_, i) => `<i class="${r.stage === 'done' || i < r.i ? 'done' : i === r.i ? 'on' : ''}"></i>`).join('')}</div>`}</div>`;
+  if (r.stage === 'intro') {
+    const nOld = r.qs.filter((x) => x.older).length, last = `your last ${r.lessons.length === 1 ? 'lesson' : `${r.lessons.length} lessons`}`;
+    app().innerHTML = head + `<div class="card feature">
+        <ul class="small"><li><b>${n} multiple choice questions, about 10 minutes.</b> ${nOld ? `${n - nOld} on ${last} and ${nOld} on earlier lessons you have found harder.` : `All on ${last}.`}</li>
+          <li><b>Exam rules:</b> no notes and no looking things up. A calculator is fine.</li>
+          <li><b>Answers are shown at the end</b>, not as you go, like the real thing. You can go back and change an answer until you finish.</li>
+          <li>Then you get your score, and the explanation for anything you missed.</li></ul>
+        <p class="small muted" style="margin-top:10px">There is no clock and no pass mark. Do it in one sitting: if you leave this page, the next one starts fresh.${r.then ? ' Your new lesson comes straight after.' : ''}</p></div>
+      <div class="step-nav"><button class="btn" data-action="qz-start">Start →</button></div>`;
     return;
   }
-  const a = r.picks[r.i], ok = a === q.answer, ui = (r.ui || [])[r.i];
-  CUR_Q = q; CUR_UI = ui || null; CUR_RENDER = renderQuiz;
-  const qm = lessonMeta(q.lesson);
-  app().innerHTML = head + `<div class="q-count">Question ${r.i + 1} of ${r.qs.length}</div>${q.older && qm ? `<p class="tiny muted" style="margin-bottom:6px">From an earlier lesson: ${esc(qm.title)}</p>` : ''}<div class="q-text">${q.q}</div>
-    <div class="opts">${q.options.map((o, k) => {
-      let cls = ''; if (a !== undefined) cls = k === q.answer ? 'right' : k === a ? 'wrong' : '';
-      return `<button class="opt ${cls}" data-action="quiz-answer" data-k="${k}" ${a !== undefined ? 'disabled' : ''}><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`;
-    }).join('')}</div>
-    ${a !== undefined ? `<div class="why"><b class="${ok ? 'ok' : 'bad'}">${ok ? 'Right.' : 'Not quite.'}</b> ${q.why}</div>
-      ${ui ? missPanel(ui, q, q.lesson, { action: 'quiz-next', label: 'Next →', link: false })
-        : `${ok ? guessLink() : ''}<div class="step-nav"><button class="btn" data-action="quiz-next">Next →</button></div>`}` : ''}`;
+  if (r.stage === 'q' && q) {
+    const pick = r.picks[r.i];
+    app().innerHTML = head + `<div class="q-count">Question ${r.i + 1} of ${n}</div>${q.older ? '<p class="tiny muted" style="margin-bottom:6px">From an earlier lesson</p>' : ''}<div class="q-text">${q.q}</div>
+      <div class="opts">${q.options.map((o, k) => `<button class="opt ${pick === k ? 'picked' : ''}" data-action="qz-pick" data-k="${k}"><span class="k">${'ABCD'[k]}</span><span>${o}</span></button>`).join('')}</div>
+      <div class="step-nav">${r.i > 0 ? '<button class="btn ghost" data-action="qz-back">Back</button>' : ''}
+        <button class="btn" data-action="qz-next" ${pick === undefined ? 'disabled' : ''}>${r.i + 1 < n ? 'Next →' : 'Finish →'}</button></div>
+      <p class="tiny muted" style="margin-top:12px">Not sure? Rule out the ones you know are wrong and pick the best of the rest. A wrong answer loses nothing.</p>`;
+    return;
+  }
+  // done: mark everything once, save, then show the result
+  const right = (x, i) => r.picks[i] === x.answer;
+  const score = r.qs.filter(right).length, part = n ? score / n : 0;
+  if (!r.saved) {
+    r.saved = true; r.streakBefore = streakInfo();
+    r.minutes = r.started ? Math.max(1, Math.min(120, Math.round((Date.now() - r.started) / 60000))) : null;
+    const rec = { id: uid(), t: Date.now(), date: today(), kind: 'week', score, of: n, lessons: r.lessons, noLesson: !lessonWaiting() };
+    if (r.minutes) rec.minutes = r.minutes;
+    S.quizzes.push(rec);
+    // each miss is logged as before (so "missed on two different days" still asks for help) and comes back in her reviews
+    r.qs.forEach((x, i) => {
+      const ok = right(x, i);
+      noteFollowup(x.key, ok, 'quiz');
+      if (!ok) { scheduleItem(x.key, false); startMiss(x.key, 'quiz', x.lesson); }
+    });
+    save();
+  }
+  const wrong = r.qs.map((x, i) => ({ x, p: r.picks[i], n: i + 1 })).filter((o) => o.p !== o.x.answer);
+  const firstW = firstPerLesson(wrong, (o) => o.x.lesson);
+  app().innerHTML = head + `<div class="card feature" style="text-align:center"><div class="big-score">${score}/${n}</div>
+      <p class="muted">${!wrong.length ? 'Every one right, in exam conditions. Excellent.' : part >= 0.8 ? 'Excellent. That is real learning.' : part >= 0.6 ? 'Solid. What you missed is below, with the reason.' : 'What you missed is below, with the reason. Read each one through once.'}</p>
+      ${wrong.length ? '<p class="tiny muted" style="margin-top:6px">The ones you missed come back in your reviews from tomorrow.</p>' : ''}
+      ${r.minutes ? `<p class="tiny muted" style="margin-top:6px">Done in ${r.minutes} minute${r.minutes === 1 ? '' : 's'}.</p>` : ''}${streakNote(r.streakBefore)}</div>
+    ${wrong.length ? `<div class="section"><h2>Questions to learn from</h2><ul class="result-list">${wrong.map((o, k) => `<li><div class="small muted">Question ${o.n}${o.x.older ? ' · from an earlier lesson' : ''}</div><div><b>${o.x.q}</b></div>
+        <div class="small" style="margin-top:4px">You chose: ${o.p === undefined ? '-' : o.x.options[o.p]}</div>
+        <div class="small" style="margin-top:2px">Answer: ${o.x.options[o.x.answer]}</div><div class="small muted" style="margin-top:4px">${o.x.why}</div>
+        ${o.x.more ? `<details class="explain step" open><summary>Step by step</summary><div class="prose">${o.x.more}</div></details>` : ''}
+        ${firstW[k] ? explainSimply(o.x.lesson, true) : ''}</li>`).join('')}</ul></div>` : ''}
+    ${r.then ? `<p style="margin-top:14px;text-align:center">Now for today's new lesson.</p><div class="step-nav"><button class="btn" data-action="quiz-continue">Carry on →</button></div>`
+      : '<div class="step-nav"><a class="btn" href="#/today">Back to Today</a></div>'}`;
 }
 
 /* ---------------- monthly test ----------------
@@ -1514,7 +1542,7 @@ function progressHTML(st, parent) {
     <div class="card"><h2>Scores</h2>
       <p class="small">Quick checks, last ${sc.n || 0} lessons: <b>${sc.check === null ? '-' : sc.check + '%'}</b></p>
       <p class="small">Exam questions (self-marked): <b>${sc.exam === null ? '-' : sc.exam + '%'}</b></p>
-      <p class="small">Weekly quizzes: ${weekQuizzes(st).length ? weekQuizzes(st).slice(-5).map((q) => `<span class="chip" style="margin:2px 4px 2px 0">${q.score}/${q.of} ${fmt(q.date).replace(/^\w+ /, '')}</span>`).join('') : 'none yet'}</p></div>
+      <p class="small">Mini exams: ${weekQuizzes(st).length ? weekQuizzes(st).slice(-5).map((q) => `<span class="chip" style="margin:2px 4px 2px 0">${q.score}/${q.of} ${fmt(q.date).replace(/^\w+ /, '')}</span>`).join('') : 'none yet'}</p></div>
     ${needsHelpCard(st, parent)}
     ${helpCard(st, parent)}
     ${testsCard(st, parent, p)}
@@ -1671,7 +1699,7 @@ document.addEventListener('click', guard((ev) => {
     (S.opens = S.opens || []).push({ id: uid(), t: Date.now(), date: today(), kind: 'sim', lesson: RUN && RUN.id, sim: el.dataset.sim });
     save(); return;
   }
-  // the help panel after a miss (lesson quick check, review and weekly quiz all share it)
+  // the help panel after a miss (the lesson's quick check and the review share it; the mini exam shows its misses at the end)
   if (CUR_UI && a.startsWith('m-')) {
     const ui = CUR_UI, q = CUR_Q;
     if (a === 'm-twin') { ui.twinShown = true; return CUR_RENDER(); }
@@ -1756,16 +1784,13 @@ document.addEventListener('click', guard((ev) => {
   }
   if (RUN && RUN.kind === 'quiz') {
     const q = RUN.qs[RUN.i];
-    RUN.ui = RUN.ui || []; RUN.guessed = RUN.guessed || [];
-    if (a === 'quiz-answer') {
-      RUN.picks[RUN.i] = Number(el.dataset.k);
-      const ok = RUN.picks[RUN.i] === q.answer;
-      noteFollowup(q.key, ok, 'quiz');
-      if (ok) save(); else RUN.ui[RUN.i] = startMiss(q.key, 'quiz', q.lesson);
-      return renderQuiz();
+    // the mini exam: an answer is only kept here; nothing is marked until she finishes
+    if (a === 'qz-start') { if (RUN.stage === 'intro') { RUN.stage = 'q'; RUN.i = 0; RUN.started = Date.now(); window.scrollTo(0, 0); } return renderQuiz(); }
+    if (RUN.stage === 'q' && q) {
+      if (a === 'qz-pick') { RUN.picks[RUN.i] = Number(el.dataset.k); return renderQuiz(); }
+      if (a === 'qz-next') { if (RUN.picks[RUN.i] === undefined) return; if (RUN.i + 1 < RUN.qs.length) RUN.i++; else RUN.stage = 'done'; window.scrollTo(0, 0); return renderQuiz(); }
+      if (a === 'qz-back') { if (RUN.i > 0) RUN.i--; window.scrollTo(0, 0); return renderQuiz(); }
     }
-    if (a === 'guessed') { RUN.ui[RUN.i] = startMiss(q.key, 'quiz', q.lesson, true); RUN.guessed[RUN.i] = true; return renderQuiz(); }
-    if (a === 'quiz-next') { closeUi(RUN.ui[RUN.i]); RUN.i++; window.scrollTo(0, 0); return renderQuiz(); }
     if (a === 'quiz-continue' && RUN.then) {
       const then = RUN.then;
       RUN = { kind: 'review-done', review: { score: RUN.qs.filter((x, i) => RUN.picks[i] === x.answer).length, of: RUN.qs.length, quiz: true } };
