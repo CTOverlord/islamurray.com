@@ -244,15 +244,43 @@ const FUN = (() => {
   }
 
   /* ---------------- drawings for the gear shelves ---------------- */
-  function skierSVG(suitId, helmetId) {
+  // colour sums, shared with the slope further down. A colour that cannot be read comes out grey rather than stopping a run.
+  const rgbOf = (h) => { const s = String(h || '').replace('#', ''), f = s.length === 3 ? s.replace(/./g, '$&$&') : s, n = parseInt(f, 16); return f.length === 6 && Number.isFinite(n) ? [n >> 16, (n >> 8) & 255, n & 255] : [128, 128, 128]; };
+  const mix = (a, b, t) => { const p = rgbOf(a), q = rgbOf(b); return '#' + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+  const rgba = (h, o) => { const p = rgbOf(h); return `rgba(${p[0]},${p[1]},${p[2]},${o})`; };
+  const SNOW_TILE = '<rect width="48" height="48" fill="#e4eef8"/><path d="M0 36L36 0h9L0 45z" fill="#fff" opacity=".75"/>';
+  function skierSVG(suitId, helmetId) { // seen from above, as she is on the slope
     const s = (GEAR_BY[suitId] || GEAR_BY[START.suit]).col, h = (GEAR_BY[helmetId] || GEAR_BY[START.helmet]).col;
-    return `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M19 6v36M29 6v36" stroke="#30343f" stroke-width="3" stroke-linecap="round"/><path d="M10 20l8 6M38 20l-8 6" stroke="#30343f" stroke-width="2" stroke-linecap="round"/><ellipse cx="24" cy="24" rx="9" ry="11" fill="${s}"/><circle cx="24" cy="29" r="6.5" fill="${h}" stroke="rgba(0,0,0,.25)" stroke-width="1"/></svg>`;
+    return `<svg viewBox="0 0 48 48" aria-hidden="true">${SNOW_TILE}<path d="M9 2q7 9 2 20M16 1q7 9 3 19" fill="none" stroke="#bccfe2" stroke-width="1.6" stroke-linecap="round"/>`
+      + '<g transform="rotate(-16 24 25)"><ellipse cx="27.5" cy="29" rx="10" ry="14" fill="#1e3c64" opacity=".17"/>'
+      + `<rect x="17.4" y="7" width="4" height="35" rx="2" fill="#2b2f3a"/><rect x="26.6" y="7" width="4" height="35" rx="2" fill="#2b2f3a"/><rect x="17.4" y="36" width="4" height="6" rx="2" fill="${s}"/><rect x="26.6" y="36" width="4" height="6" rx="2" fill="${s}"/>`
+      + '<path d="M13.4 25.6l-4.8-14.6M34.6 25.6l4.8-14.6" fill="none" stroke="#4a4f5c" stroke-width="1.4" stroke-linecap="round"/>'
+      + `<path d="M18 22.6l-4.6 3M30 22.6l4.6 3" fill="none" stroke="${s}" stroke-width="4.8" stroke-linecap="round"/><circle cx="13.4" cy="25.6" r="2.5" fill="#23242e"/><circle cx="34.6" cy="25.6" r="2.5" fill="#23242e"/>`
+      + `<ellipse cx="24" cy="22.6" rx="8.6" ry="10" fill="${s}"/><path d="M24 12.6a8.6 10 0 0 1 0 20z" fill="#000" opacity=".16"/><ellipse cx="21" cy="19.2" rx="3" ry="4.4" fill="#fff" opacity=".24"/>`
+      + `<circle cx="24" cy="30" r="6.7" fill="${h}"/><circle cx="24" cy="30" r="6.7" fill="none" stroke="#000" stroke-opacity=".28" stroke-width="1"/>`
+      + '<path d="M19.3 26.8a5.6 5.6 0 0 1 9.4 0" fill="none" stroke="#23242e" stroke-width="2" stroke-linecap="round"/><path d="M19.6 33.2a5.4 5.4 0 0 0 8.8 0" fill="none" stroke="#ff9d3c" stroke-width="2.6" stroke-linecap="round"/><ellipse cx="21.7" cy="27.6" rx="2.2" ry="1.4" fill="#fff" opacity=".45"/></g></svg>';
   }
   function gearSVG(g) {
     if (g.kind === 'suit') return skierSVG(g.id, worn('helmet'));
     if (g.kind === 'helmet') return skierSVG(worn('suit'), g.id);
-    if (g.kind === 'trail') return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="8" fill="#eef3f8"/>${g.cols.map((c, i) => `<path d="M${10 + i * (28 / Math.max(1, g.cols.length - 1) || 0)} 6q10 10 0 18t0 18" fill="none" stroke="${c}" stroke-width="3.5" stroke-linecap="round"/>`).join('')}</svg>`;
-    return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="8" fill="${g.t.snow}"/><path d="M0 30q12-8 24 0t24 0v18h-48z" fill="${g.t.shade}"/>${g.t.aurora ? '<path d="M4 12q10-8 20 0t20 0" fill="none" stroke="#3ee6a3" stroke-width="3" opacity=".8"/>' : ''}<path d="M10 40l5-12 5 12z" fill="${g.t.tree}"/><rect x="29" y="16" width="3" height="12" fill="#e2483d"/><rect x="39" y="22" width="3" height="12" fill="#2f7fd1"/></svg>`;
+    if (g.kind === 'trail') { // two ski tracks down the tile, banded in the trail's colours
+      const n = g.cols.length, steps = Math.max(4, Math.ceil(20 / n)), piece = (i, off) => { const pts = []; for (let k = 0; k <= steps; k++) { const t = (i + k / steps) / n; pts.push(`${(24 + off + Math.sin(t * 5.2 + 0.4) * 9).toFixed(1)},${(4 + t * 36).toFixed(1)}`); } return pts.join(' '); };
+      const line = (c, i, off, w, o) => `<polyline points="${piece(i, off)}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" opacity="${o}"/>`;
+      return `<svg viewBox="0 0 48 48" aria-hidden="true">${SNOW_TILE}${g.cols.map((c, i) => [-4.5, 4.5].map((off) => (n > 1 ? line(c, i, off, 7.5, '.22') : '') + line(c, i, off, 3, '1')).join('')).join('')}`
+        + '<ellipse cx="19.6" cy="43.4" rx="5.4" ry="2.2" fill="#1e3c64" opacity=".16"/><circle cx="18.4" cy="41.4" r="4.2" fill="#2b2f3a"/><path d="M15.6 43.6a3.6 3.6 0 0 0 5.6 0" fill="none" stroke="#ff9d3c" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    }
+    // a course: a postcard of the hill in its own colours
+    const t = g.t, sky = t.night ? mix(t.snow, '#000000', 0.42) : mix(t.shade, '#ffffff', 0.3), far = mix(t.shade, t.tree, 0.32);
+    const fir = (x, y) => `<path d="M${x} ${y - 13}l4.6 7.4h-2.2l4 6.6h-12.8l4-6.6h-2.2z" fill="${t.tree}"/><path d="M${x} ${y - 13}l4.6 7.4h-2.2l4 6.6h-6.4z" fill="#000" opacity=".16"/><path d="M${x} ${y - 13}l2.4 3.9-2.4-.9-2.4.9z" fill="#fff" opacity="${t.night ? '.55' : '.92'}"/><rect x="${x - 0.9}" y="${y + 1}" width="1.8" height="2.6" fill="#6b4a35"/>`;
+    const flag = (x, y, c, d) => `<rect x="${x}" y="${y}" width="1.6" height="9" rx=".8" fill="${d}"/><rect x="${x + 1.2}" y="${y + 0.4}" width="5.4" height="4" rx=".9" fill="${c}"/>`;
+    return `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" fill="${sky}"/>`
+      + (t.night ? '<g fill="#fff"><circle cx="7" cy="7" r=".9"/><circle cx="17" cy="4.5" r=".7"/><circle cx="26" cy="9" r=".8"/><circle cx="44" cy="5" r=".7"/><circle cx="12" cy="13" r=".6"/><circle cx="31" cy="3.5" r=".6"/></g><circle cx="38" cy="11" r="4.4" fill="#fff3c4"/><circle cx="38" cy="11" r="7.4" fill="#fff3c4" opacity=".16"/>'
+        : '<circle cx="37" cy="11" r="8.6" fill="#ffd45e" opacity=".28"/><circle cx="37" cy="11" r="5.2" fill="#ffd45e"/>')
+      + (t.aurora ? '<path d="M1 13q10-9 21-2t25-4" fill="none" stroke="#3ee6a3" stroke-width="3.6" stroke-linecap="round" opacity=".75"/><path d="M2 19q12-8 21-2t24-3" fill="none" stroke="#9a6bff" stroke-width="2.6" stroke-linecap="round" opacity=".6"/>' : '')
+      + `<path d="M0 31l12-14 8 9 9-13 19 19v16h-48z" fill="${far}"/><path d="M12 17l-3.8 4.5 2.8-.9 1.4 2.2 1.9-2.4 2.3.9zM29 13l-3.5 5.1 2.6-1 1.5 2 1.9-2.3 2.5 1.4z" fill="#fff" opacity="${t.night ? '.5' : '.92'}"/>`
+      + `<path d="M0 32q12-6 24-1t24-3v20h-48z" fill="${t.snow}"/><path d="M0 40q13-5 25-1t23-2v11h-48z" fill="${t.shade}" opacity=".75"/>`
+      + `<path d="M22 31q7 5 1 10t2 7M25.4 31q7 5 1 10t2 7" fill="none" stroke="${mix(t.shade, t.ink, 0.3)}" stroke-width="1" stroke-linecap="round" opacity=".8"/>`
+      + fir(7, 36) + fir(42, 39) + flag(15, 33, '#e2483d', '#b0332a') + flag(31, 36, '#2f7fd1', '#1f5a9e') + '</svg>';
   }
 
   /* ---------------- the #/fun page ---------------- */
@@ -268,7 +296,7 @@ const FUN = (() => {
         : UI.arm === g.id ? '<span class="fun-tag buy">Tap again to buy</span>'
         : locked ? `<span class="fun-tag lock">${g.streak}-day streak</span><span class="fun-price short">${nice(g.price)}</span>`
         : `<span class="fun-price${short ? ' short' : ''}">${nice(g.price)} points</span>`;
-      return `<button type="button" class="fun-item${on ? ' on' : ''}${locked ? ' locked' : ''}" data-fun="gear" data-id="${g.id}">${!mine && isNew(g) ? '<span class="fun-new corner">New</span>' : ''}<span class="fun-prev">${gearSVG(g)}</span><b>${esc(g.name)}</b>${foot}</button>`;
+      return `<button type="button" class="fun-item${on ? ' on' : ''}${locked ? ' locked' : ''}${g.streak ? ' special' : ''}" data-fun="gear" data-id="${g.id}">${!mine && isNew(g) ? '<span class="fun-new corner">New</span>' : ''}<span class="fun-prev">${gearSVG(g)}</span><b>${esc(g.name)}</b>${foot}</button>`;
     }).join('');
     const newIn = {}; GEAR.forEach((g) => { if (isNew(g) && !owns(g.id)) newIn[g.kind] = true; });
     const res = UI.result;
@@ -437,84 +465,251 @@ const FUN = (() => {
   }
 
   /* ---- drawing ---- */
-  function tree(ctx, x, y, col) {
-    ctx.fillStyle = col;
-    ctx.beginPath(); ctx.moveTo(x, y - 16); ctx.lineTo(x + 10, y + 6); ctx.lineTo(x - 10, y + 6); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 12, y + 16); ctx.lineTo(x - 12, y + 16); ctx.closePath(); ctx.fill();
+  // Everything below only draws. The course, the steering and the scoring are above and know nothing about it.
+  // Colours are worked out from a course's own five, so a new course needs nothing more than its line in GEAR.
+  // Whatever never changes (the snow and trees, a gate pole, the skier at one lean, the score chips) is drawn once
+  // onto a spare canvas and stamped from there: a frame is then a few dozen strokes, and stays smooth on a phone.
+  const FACE = 'px system-ui, -apple-system, "Segoe UI", sans-serif', TAU = Math.PI * 2, STRIP = 840;
+  const frac = (n) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); }; // the same "random" number for the same n, every time
+  function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  const oval = (ctx, x, y, rx, ry, rot) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot || 0, 0, TAU); ctx.fill(); };
+  const wrap = (n, span) => ((n % span) + span) % span;
+  const dprNow = () => Math.min(2, window.devicePixelRatio || 1);
+  function sheet(w, h, paint, old) { // a spare canvas, w by h in slope units and as sharp as the screen
+    const dpr = dprNow(), cv = old || document.createElement('canvas');
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); // setting the size also wipes it
+    const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.lineCap = 'round'; c.lineJoin = 'round'; paint(c);
+    return cv;
+  }
+  const SPARE = new Map();
+  function spare(key, w, h, paint) { // a small picture, drawn the first time it is asked for and kept
+    const k = `${key}@${dprNow()}`; let cv = SPARE.get(k);
+    if (!cv) { if (SPARE.size > 120) SPARE.clear(); cv = sheet(w, h, paint); SPARE.set(k, cv); } // gear swapped many times: start again rather than grow for ever
+    return cv;
+  }
+  const LOOK = new WeakMap(); let LOOKS = 0;
+  function look(th) { // a course's own colours, worked out once
+    let k = LOOK.get(th);
+    if (!k) {
+      k = { id: `c${LOOKS += 1}`, low: mix(th.snow, th.shade, 0.5), cast: th.night ? 'rgba(0,0,0,.32)' : rgba(mix(th.shade, th.ink, 0.35), 0.3),
+        under: th.night ? 'rgba(0,0,0,.36)' : rgba(mix(th.shade, th.ink, 0.4), 0.34), spray: rgba(mix(th.shade, th.ink, th.night ? 0 : 0.18), 0.8), dash: th.night ? 'rgba(255,255,255,.3)' : rgba(th.ink, 0.2) };
+      LOOK.set(th, k);
+    }
+    return k;
+  }
+  function tree(ctx, x, y, s, th) {
+    ctx.fillStyle = th.night ? 'rgba(0,0,0,.3)' : rgba(mix(th.shade, th.ink, 0.35), 0.28); oval(ctx, x + 8 * s, y + 17 * s, 14 * s, 5 * s);
+    ctx.fillStyle = '#6b4a35'; ctx.fillRect(x - 1.7 * s, y + 12 * s, 3.4 * s, 6.5 * s);
+    for (const [top, half, base] of [[-22, 8, -7], [-14, 11, 4], [-5, 14, 15]]) {
+      ctx.fillStyle = th.tree; ctx.beginPath(); ctx.moveTo(x, y + top * s); ctx.lineTo(x + half * s, y + base * s); ctx.lineTo(x - half * s, y + base * s); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,.17)'; ctx.beginPath(); ctx.moveTo(x, y + top * s); ctx.lineTo(x + half * s, y + base * s); ctx.lineTo(x + 1.5 * s, y + base * s); ctx.closePath(); ctx.fill();
+      const cap = top + (base - top) * 0.5;
+      ctx.fillStyle = th.night ? 'rgba(206,220,242,.5)' : 'rgba(255,255,255,.92)';
+      ctx.beginPath(); ctx.moveTo(x, y + top * s); ctx.lineTo(x + half * 0.42 * s, y + cap * s); ctx.lineTo(x + half * 0.12 * s, y + (cap - 2.4) * s); ctx.lineTo(x - half * 0.2 * s, y + (cap + 1.2) * s); ctx.lineTo(x - half * 0.5 * s, y + cap * s); ctx.closePath(); ctx.fill();
+    }
+    if (th.night) for (const [lx, ly] of [[-4, -3], [3.5, 6], [-6.5, 11]]) { // a few warm lights after dark
+      ctx.fillStyle = 'rgba(255,226,150,.22)'; oval(ctx, x + lx * s, y + ly * s, 4.2, 4.2);
+      ctx.fillStyle = '#ffe9a8'; oval(ctx, x + lx * s, y + ly * s, 1.5, 1.5);
+    }
+  }
+  let LAND = null; // the snow and trees of the course in use: one tall strip that repeats down the slope
+  function land(th) {
+    const dpr = dprNow();
+    if (LAND && LAND.th === th && LAND.dpr === dpr) return LAND.cv;
+    const cv = sheet(W, STRIP, (c) => {
+      const each = (y, reach, fn) => { fn(y); if (y + reach > STRIP) fn(y - STRIP); if (y - reach < 0) fn(y + STRIP); }; // what runs off one end shows at the other
+      c.fillStyle = rgba(th.shade, th.night ? 0.42 : 0.5); // long soft rolls in the piste, so the speed can be seen
+      for (let i = 0; i < STRIP / 120; i++) each(i * 120, 60, (y) => {
+        const bend = (frac(i * 3.1) - 0.5) * 120;
+        c.beginPath(); c.moveTo(-10, y + 8); c.quadraticCurveTo(W / 2 + bend, y + 30, W + 10, y);
+        c.lineTo(W + 10, y + 9); c.quadraticCurveTo(W / 2 + bend, y + 52, -10, y + 22); c.closePath(); c.fill();
+      });
+      const lit = rgba(mix(th.snow, '#ffffff', th.night ? 0.12 : 0.9), 0.9), dip = rgba(th.shade, 0.85); // bumps and sparkle
+      for (let i = 0; i < 36; i++) each(wrap(i * 131, STRIP), 10, (y) => {
+        const px = 40 + frac(i * 7.7) * (W - 80), w = 9 + frac(i * 2.3) * 9;
+        c.fillStyle = dip; oval(c, px + 1.5, y + 2, w, w * 0.3);
+        c.fillStyle = lit; oval(c, px - 1, y - 0.6, w * 0.82, w * 0.2);
+      });
+      c.fillStyle = th.night ? 'rgba(255,255,255,.4)' : 'rgba(255,255,255,.95)';
+      for (let i = 0; i < 46; i++) c.fillRect(22 + frac(i * 5.3) * (W - 44), wrap(i * 173, STRIP), 1.6, 1.6);
+      for (const [x0, x1] of [[0, 78], [W, W - 78]]) { // the trees close in on both sides
+        const edge = c.createLinearGradient(x0, 0, x1, 0), dark = mix(th.shade, th.tree, 0.4);
+        edge.addColorStop(0, rgba(dark, 0.6)); edge.addColorStop(1, rgba(dark, 0));
+        c.fillStyle = edge; c.fillRect(Math.min(x0, x1), 0, 78, STRIP);
+      }
+      const rows = []; for (let i = 0; i < 22; i++) rows.push([wrap(i * 71 + 30, STRIP), i]);
+      rows.sort((a, b) => a[0] - b[0]); // the nearer tree is drawn over the one behind it
+      for (const [py, i] of rows) each(py, 30, (y) => { const in0 = 14 + frac(i * 1.9) * 16; tree(c, i % 2 ? in0 : W - in0, y, 0.78 + frac(i * 4.1) * 0.24, th); });
+    });
+    LAND = { th, dpr, cv };
+    return cv;
   }
   function scene(ctx, th, dist) {
-    ctx.fillStyle = th.snow; ctx.fillRect(0, 0, W, H);
-    if (th.aurora) {
-      const cols = ['rgba(62,230,163,.22)', 'rgba(57,192,240,.18)', 'rgba(154,107,255,.16)'];
-      cols.forEach((c, i) => { ctx.strokeStyle = c; ctx.lineWidth = 26; ctx.beginPath(); for (let x = -20; x <= W + 20; x += 20) { const y = 70 + i * 34 + Math.sin((x + dist * 0.15) / 60 + i) * 18; if (x === -20) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke(); });
+    const k = look(th), base = ctx.createLinearGradient(0, 0, 0, H); base.addColorStop(0, th.snow); base.addColorStop(1, k.low);
+    ctx.fillStyle = base; ctx.fillRect(0, 0, W, H);
+    if (th.aurora) { // the lights overhead, thrown across the snow
+      [['rgba(62,230,163,', 0.2], ['rgba(57,192,240,', 0.16], ['rgba(154,107,255,', 0.15]].forEach(([c, o], i) => {
+        const top = 40 + i * 120, band = ctx.createLinearGradient(0, top - 70, 0, top + 110);
+        band.addColorStop(0, c + '0)'); band.addColorStop(0.5, c + o + ')'); band.addColorStop(1, c + '0)');
+        ctx.fillStyle = band; ctx.beginPath(); ctx.moveTo(-20, top - 70);
+        for (let x = -20; x <= W + 20; x += 20) ctx.lineTo(x, top - 70 + Math.sin((x + dist * 0.12) / 70 + i * 1.7) * 26);
+        for (let x = W + 20; x >= -20; x -= 20) ctx.lineTo(x, top + 110 + Math.sin((x + dist * 0.12) / 55 + i * 2.3) * 30);
+        ctx.closePath(); ctx.fill();
+      });
     }
-    ctx.fillStyle = th.shade;
-    const span = H + 40;
-    for (let i = 0; i < 44; i++) { const px = 34 + ((i * 97) % (W - 68)), py = ((((i * 151) - dist) % span) + span) % span - 20; ctx.fillRect(px, py, 12, 3); }
-    const tspan = H + 90;
-    for (let i = 0; i < 16; i++) { const py = ((((i * 67) - dist) % tspan) + tspan) % tspan - 40; tree(ctx, i % 2 ? 12 + ((i * 7) % 10) : W - 12 - ((i * 5) % 10), py, th.tree); }
+    const dpr = dprNow(), strip = land(th), y = -Math.round(wrap(dist, STRIP) * dpr) / dpr; // kept on whole screen dots, so the snow stays crisp
+    ctx.drawImage(strip, 0, y, W, STRIP); if (y + STRIP < H) ctx.drawImage(strip, 0, y + STRIP, W, STRIP);
+    const big = spare(`tree|${k.id}`, 60, 72, (c) => tree(c, 24, 36, 1.5, th)), span = H + 120; // a nearer row of trees slides past a little faster
+    for (let i = 0; i < 10; i++) {
+      const py = wrap(i * 139 - dist * 1.12, span) - 50, in0 = frac(i * 9.2) * 7, f = (1.25 + frac(i * 6.7) * 0.25) / 1.5;
+      if (py > -40 && py < H + 40) ctx.drawImage(big, (i % 2 ? W - in0 : in0) - 24 * f, py - 36 * f, 60 * f, 72 * f);
+    }
   }
-  function drawGate(ctx, gate, y, i, gap, th) {
-    const col = i % 2 ? '#2f7fd1' : '#e2483d', half = gap / 2;
+  function pole(c, blue, s, k) { // one gate pole and its flag, drawn around (18, 26)
+    const col = blue ? '#2f7fd1' : '#e2483d', dark = blue ? '#1f5a9e' : '#b0332a', px = 18, y = 26, fx = s < 0 ? px - 16 : px + 2;
+    c.fillStyle = k.cast; oval(c, px + 6, y + 4.5, 10, 3.4);
+    c.fillStyle = dark; rr(c, px - 2.4, y - 25, 4.8, 29, 2.4); c.fill();
+    c.fillStyle = col; rr(c, px - 2.4, y - 25, 2.9, 29, 1.4); c.fill();
+    c.fillStyle = col; rr(c, fx, y - 24, 14, 12, 2.2); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.3)'; c.fillRect(fx + 1.6, y - 22.4, 10.8, 2.4);
+    c.fillStyle = 'rgba(0,0,0,.16)'; c.fillRect(fx + 0.4, y - 15.6, 13.2, 3.2);
+  }
+  function lamp(c) { const glow = c.createRadialGradient(36, 36, 2, 36, 36, 36); glow.addColorStop(0, 'rgba(255,232,160,.36)'); glow.addColorStop(1, 'rgba(255,232,160,0)'); c.fillStyle = glow; c.fillRect(0, 0, 72, 72); }
+  function drawGate(ctx, gate, y, i, gap, th, next) {
+    const k = look(th), half = gap / 2;
     ctx.globalAlpha = gate.hit === false ? 0.35 : 1;
-    ctx.strokeStyle = th.night ? 'rgba(255,255,255,.28)' : 'rgba(0,0,0,.14)'; ctx.lineWidth = 2; ctx.setLineDash([5, 6]);
-    ctx.beginPath(); ctx.moveTo(gate.x - half, y); ctx.lineTo(gate.x + half, y); ctx.stroke(); ctx.setLineDash([]);
-    for (const s of [-1, 1]) {
-      const px = gate.x + s * half;
-      if (th.night) { ctx.fillStyle = 'rgba(255,240,180,.16)'; ctx.beginPath(); ctx.arc(px, y - 6, 20, 0, Math.PI * 2); ctx.fill(); }
-      ctx.fillStyle = col; ctx.fillRect(px - 2.5, y - 20, 5, 24);
-      ctx.fillRect(s < 0 ? px - 15 : px + 2, y - 20, 13, 10);
+    if (th.night) for (const s of [-1, 1]) ctx.drawImage(spare('lamp', 72, 72, lamp), gate.x + s * half - 36, y - 42, 72, 72); // each pole carries a lamp after dark
+    if (next && gate.hit == null) { ctx.fillStyle = th.night ? 'rgba(125,255,181,.16)' : 'rgba(47,174,102,.14)'; rr(ctx, gate.x - half + 3, y - 5, gap - 6, 10, 5); ctx.fill(); } // the one to aim for
+    ctx.strokeStyle = k.dash; ctx.lineWidth = 2; ctx.setLineDash([5, 6]);
+    ctx.beginPath(); ctx.moveTo(gate.x - half + 3, y); ctx.lineTo(gate.x + half - 3, y); ctx.stroke(); ctx.setLineDash([]);
+    for (const s of [-1, 1]) ctx.drawImage(spare(`pole|${k.id}|${i % 2}|${s}`, 36, 36, (c) => pole(c, i % 2, s, k)), gate.x + s * half - 18, y - 26, 36, 36);
+    if (gate.hit === true) { // through: a tick
+      ctx.fillStyle = '#2fae66'; oval(ctx, gate.x, y - 9, 7.5, 7.5);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(gate.x - 3.4, y - 9); ctx.lineTo(gate.x - 0.8, y - 6.3); ctx.lineTo(gate.x + 3.6, y - 11.6); ctx.stroke();
     }
-    if (gate.hit === true) { ctx.fillStyle = '#2fae66'; ctx.beginPath(); ctx.arc(gate.x, y - 8, 4, 0, Math.PI * 2); ctx.fill(); }
     ctx.globalAlpha = 1;
   }
+  function skier(c, suit, helmet, night, lean) { // the skier at one lean, seen from above and drawn around (28, 24)
+    c.translate(28, 24); c.scale(1.25, 1.25);
+    for (const sx of [-5, 5]) { // skis, with tips in her suit colour
+      c.fillStyle = night ? '#dfe7f2' : '#2b2f3a'; rr(c, sx - 2, -16, 4, 35, 2); c.fill();
+      c.fillStyle = suit; rr(c, sx - 2, 13, 4, 6, 2); c.fill();
+      c.fillStyle = '#8a93a3'; c.fillRect(sx - 2.4, -3.5, 4.8, 6);
+    }
+    const stick = night ? '#c9d3e2' : '#4a4f5c'; // poles trail behind her
+    c.strokeStyle = stick; c.lineWidth = 1.3; c.beginPath();
+    c.moveTo(-10.5, 1.5); c.lineTo(-15 + lean * 2.5, -13); c.moveTo(10.5, 1.5); c.lineTo(15 + lean * 2.5, -13); c.stroke();
+    c.fillStyle = stick; oval(c, -15 + lean * 2.5, -13, 1.9, 1.9); oval(c, 15 + lean * 2.5, -13, 1.9, 1.9);
+    c.fillStyle = mix(suit, '#000000', 0.28); rr(c, -7.2, -4.5, 5, 10, 2.4); c.fill(); rr(c, 2.2, -4.5, 5, 10, 2.4); c.fill(); // legs
+    c.translate(lean * 1.8, 0); // her body leans into the turn
+    c.strokeStyle = suit; c.lineWidth = 4.6; c.beginPath(); c.moveTo(-6, -1.5); c.lineTo(-10.5 - lean * 1.8, 1.5); c.moveTo(6, -1.5); c.lineTo(10.5 - lean * 1.8, 1.5); c.stroke();
+    c.fillStyle = '#23242e'; oval(c, -10.5 - lean * 1.8, 1.5, 2.4, 2.4); oval(c, 10.5 - lean * 1.8, 1.5, 2.4, 2.4);
+    c.fillStyle = suit; oval(c, 0, -1.5, 8.2, 9.6);
+    c.fillStyle = 'rgba(0,0,0,.16)'; c.beginPath(); c.ellipse(0, -1.5, 8.2, 9.6, 0, -Math.PI / 2, Math.PI / 2); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.24)'; oval(c, -2.8, -4.6, 2.8, 4.2, -0.3);
+    c.fillStyle = helmet; oval(c, 0, 5.6, 6.3, 6.3); // she faces down the slope
+    c.strokeStyle = 'rgba(0,0,0,.3)'; c.lineWidth = 1; c.beginPath(); c.arc(0, 5.6, 6.3, 0, TAU); c.stroke();
+    c.strokeStyle = '#23242e'; c.lineWidth = 2; c.beginPath(); c.arc(0, 5.6, 5.2, Math.PI * 1.14, Math.PI * 1.86); c.stroke(); // goggle strap
+    c.strokeStyle = '#ff9d3c'; c.lineWidth = 2.6; c.beginPath(); c.arc(0, 5.6, 4.7, Math.PI * 0.2, Math.PI * 0.8); c.stroke(); // and the lens
+    c.fillStyle = 'rgba(255,255,255,.45)'; oval(c, -2.3, 3.2, 2.2, 1.4, -0.5);
+  }
   function drawSkier(ctx, x, y, vx) {
-    const suit = GEAR_BY[worn('suit')].col, helmet = GEAR_BY[worn('helmet')].col;
-    ctx.save(); ctx.translate(x, y); ctx.rotate(-(vx / MAXLAT) * 0.5);
-    ctx.strokeStyle = themeNow().night ? '#d5deea' : '#30343f'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-5, -15); ctx.lineTo(-5, 17); ctx.moveTo(5, -15); ctx.lineTo(5, 17); ctx.stroke();
-    ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(-14, -8); ctx.moveTo(8, 0); ctx.lineTo(14, -8); ctx.stroke();
-    ctx.fillStyle = suit; ctx.beginPath(); ctx.ellipse(0, 0, 8.5, 10.5, 0, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = helmet; ctx.strokeStyle = 'rgba(0,0,0,.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 5, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    const suit = GEAR_BY[worn('suit')].col, helmet = GEAR_BY[worn('helmet')].col, th = themeNow();
+    const lean = Math.max(-1, Math.min(1, vx / MAXLAT)), notch = Math.round(lean * 8); // seventeen leans are plenty for the eye
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = look(th).under; oval(ctx, 6, 7, 13, 19, -lean * 0.5); // her shadow on the snow
+    ctx.rotate(-lean * 0.5);
+    ctx.drawImage(spare(`skier|${suit}|${helmet}|${th.night ? 1 : 0}|${notch}`, 56, 52, (c) => skier(c, suit, helmet, th.night, notch / 8)), -28, -24, 56, 52);
     ctx.restore();
   }
-  function hud(ctx, th, left, mid, right) {
-    ctx.fillStyle = th.hud; ctx.fillRect(0, 0, W, 34);
-    ctx.fillStyle = th.ink; ctx.font = '700 15px system-ui, -apple-system, "Segoe UI", sans-serif'; ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left'; ctx.fillText(left, 12, 18);
-    ctx.textAlign = 'center'; ctx.fillText(mid, W / 2, 18);
-    ctx.textAlign = 'right'; ctx.fillText(right, W - 12, 18);
+  function chip(ctx, th, txt, x, side, hot) {
+    ctx.font = `700 14${FACE}`;
+    const w = Math.ceil(ctx.measureText(txt).width) + 22, left = side < 0 ? x : side > 0 ? x - w : x - w / 2;
+    ctx.fillStyle = th.night ? 'rgba(0,0,0,.28)' : 'rgba(30,60,100,.12)'; rr(ctx, left, 11.5, w, 26, 13); ctx.fill();
+    ctx.fillStyle = hot ? '#f2b632' : th.hud; rr(ctx, left, 10, w, 26, 13); ctx.fill();
+    ctx.fillStyle = hot ? '#1b1d23' : th.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, left + w / 2, 23.5);
+  }
+  let CHIPS = null; // the three chips, drawn again only when what they say changes
+  function hud(ctx, th, left, mid, right, prog, hot) {
+    if (prog != null) { // how far down the course she is
+      ctx.fillStyle = th.night ? 'rgba(255,255,255,.16)' : 'rgba(20,40,70,.12)'; ctx.fillRect(0, 0, W, 4);
+      ctx.fillStyle = '#2fae66'; ctx.fillRect(0, 0, W * Math.max(0, Math.min(1, prog)), 4);
+    }
+    const key = `${left}|${mid}|${right}|${hot ? 1 : 0}|${look(th).id}|${dprNow()}`;
+    if (!CHIPS || CHIPS.key !== key) CHIPS = { key, cv: sheet(W, 44, (c) => { if (left) chip(c, th, left, 10, -1); if (mid) chip(c, th, mid, W / 2, 0); if (right) chip(c, th, right, W - 10, 1, hot); }, CHIPS && CHIPS.cv) };
+    ctx.drawImage(CHIPS.cv, 0, 0, W, 44);
   }
   function banner(ctx, th, big, small, tiny) {
-    const face = 'px system-ui, -apple-system, "Segoe UI", sans-serif', tall = tiny ? 172 : 140, top = H / 2 - 70;
-    ctx.fillStyle = th.night ? 'rgba(10,16,32,.66)' : 'rgba(255,255,255,.8)'; ctx.fillRect(0, top, W, tall);
+    const tall = tiny ? 172 : 140, top = H / 2 - 70, x = 18, w = W - 36;
+    ctx.fillStyle = th.night ? 'rgba(0,0,0,.34)' : 'rgba(30,60,100,.16)'; rr(ctx, x + 1, top + 5, w, tall, 22); ctx.fill();
+    ctx.fillStyle = th.night ? 'rgba(14,22,42,.88)' : 'rgba(255,255,255,.93)'; rr(ctx, x, top, w, tall, 22); ctx.fill();
     ctx.fillStyle = th.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    let size = 54; ctx.font = `800 ${size}${face}`;
-    while (size > 26 && ctx.measureText(big).width > W - 36) { size -= 2; ctx.font = `800 ${size}${face}`; }
+    let size = 54; ctx.font = `800 ${size}${FACE}`;
+    while (size > 26 && ctx.measureText(big).width > w - 36) { size -= 2; ctx.font = `800 ${size}${FACE}`; }
     ctx.fillText(big, W / 2, top + 62);
-    if (small) { ctx.font = `600 15${face}`; ctx.fillText(small, W / 2, top + 110); }
-    if (tiny) { ctx.font = `700 14${face}`; ctx.fillText(tiny, W / 2, top + 142); }
+    if (small) { ctx.font = `600 15${FACE}`; ctx.fillText(small, W / 2, top + 110); }
+    if (tiny) { ctx.font = `700 14${FACE}`; ctx.fillText(tiny, W / 2, top + 142); }
   }
   function draw(ctx, g) {
-    const th = themeNow(), c = g.c;
+    const th = themeNow(), k = look(th), c = g.c;
     scene(ctx, th, g.dist);
     const fy = SKIER_Y + (c.len - g.dist); // the finish line
-    if (fy < H + 20) { for (let i = 0; i < 18; i++) { ctx.fillStyle = i % 2 ? '#22242c' : '#ffffff'; ctx.fillRect(i * 20, fy, 20, 8); ctx.fillStyle = i % 2 ? '#ffffff' : '#22242c'; ctx.fillRect(i * 20, fy + 8, 20, 8); } }
-    c.gates.forEach((gate, i) => { const y = SKIER_Y + (gate.d - g.dist); if (y > -30 && y < H + 30) drawGate(ctx, gate, y, i, c.gap, th); });
-    const cols = GEAR_BY[worn('trail')].cols;
-    ctx.lineCap = 'round'; ctx.lineWidth = 2.5;
-    for (let i = 1; i < g.trail.length; i++) {
-      const a = g.trail[i - 1], b = g.trail[i];
-      ctx.strokeStyle = cols[i % cols.length]; ctx.globalAlpha = (i / g.trail.length) * 0.85;
-      for (const off of [-5, 5]) { ctx.beginPath(); ctx.moveTo(a.x + off, SKIER_Y + (a.d - g.dist)); ctx.lineTo(b.x + off, SKIER_Y + (b.d - g.dist)); ctx.stroke(); }
+    if (fy < H + 30) {
+      ctx.fillStyle = th.night ? 'rgba(0,0,0,.3)' : 'rgba(30,60,100,.16)'; ctx.fillRect(0, fy + 16, W, 4);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, fy, W, 16);
+      ctx.fillStyle = '#22242c'; ctx.beginPath(); for (let i = 0; i < 18; i++) ctx.rect(i * 20, fy + (i % 2 ? 0 : 8), 20, 8); ctx.fill();
+      ctx.font = `800 13${FACE}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = rgba(th.ink, 0.55); ctx.fillText('F I N I S H', W / 2, fy - 12);
+    }
+    c.gates.forEach((gate, i) => { const y = SKIER_Y + (gate.d - g.dist); if (y > -40 && y < H + 40) drawGate(ctx, gate, y, i, c.gap, th, i === g.gi); });
+    // her tracks, in the colours of her trail: drawn in a few fading lengths, not one stroke for every step
+    const cols = GEAR_BY[worn('trail')].cols, tr = g.trail, n = tr.length, yOf = (p) => SKIER_Y + (p.d - g.dist);
+    const colAt = (i) => cols[Math.floor(tr[i].d / 28) % cols.length], fade = (i) => Math.floor(i * 10 / n);
+    ctx.lineJoin = 'round';
+    if (cols.length > 1) { // a soft glow where the tracks are newest
+      ctx.lineCap = 'round'; ctx.lineWidth = 8;
+      for (let i = Math.max(1, n - 16); i < n; i++) {
+        ctx.globalAlpha = (1 - (n - 1 - i) / 16) * 0.2; ctx.strokeStyle = colAt(i); ctx.beginPath();
+        for (const off of [-6.2, 6.2]) { ctx.moveTo(tr[i - 1].x + off, yOf(tr[i - 1])); ctx.lineTo(tr[i].x + off, yOf(tr[i])); }
+        ctx.stroke();
+      }
+    }
+    ctx.lineCap = 'butt'; ctx.lineWidth = 2.6;
+    for (let from = 1; from < n;) {
+      const col = colAt(from), f = fade(from); let to = from;
+      while (to + 1 < n && fade(to + 1) === f && colAt(to + 1) === col) to += 1;
+      ctx.beginPath();
+      for (const off of [-6.2, 6.2]) { ctx.moveTo(tr[from - 1].x + off, yOf(tr[from - 1])); for (let i = from; i <= to; i++) ctx.lineTo(tr[i].x + off, yOf(tr[i])); }
+      ctx.strokeStyle = col; ctx.globalAlpha = (from + to) / 2 / n * 0.9; ctx.stroke();
+      from = to + 1;
+    }
+    ctx.lineCap = 'round';
+    // snow thrown out by a hard turn: worked out from the tracks, so it keeps no state of its own
+    const puffs = [];
+    for (let i = Math.max(1, n - 18); i < n; i++) {
+      const a = tr[i - 1], b = tr[i], fwd = b.d - a.d, dx = b.x - a.x, age = n - 1 - i;
+      if (fwd <= 0 || Math.abs(dx / fwd) < 0.5) continue;
+      const out = dx > 0 ? -1 : 1, j = frac(b.d);
+      puffs.push([b.x + out * (10 + age * 1.5 + j * 7), yOf(b) - j * 6, 2.2 + j * 2.8 + age * 0.14, Math.floor(age / 3)]);
+    }
+    for (let band = 0; band < 6 && puffs.length; band++) { // six fading lots, each one fill
+      const lot = puffs.filter((p) => p[3] === band); if (!lot.length) continue;
+      ctx.globalAlpha = Math.max(0, 0.62 - (band * 3 + 1) * 0.035);
+      ctx.fillStyle = k.spray; ctx.beginPath(); for (const [px, py, r] of lot) { ctx.moveTo(px + 1 + r, py + 1.4); ctx.arc(px + 1, py + 1.4, r, 0, TAU); } ctx.fill();
+      ctx.fillStyle = th.night ? '#dfe9f7' : '#ffffff'; ctx.beginPath(); for (const [px, py, r] of lot) { ctx.moveTo(px + r, py); ctx.arc(px, py, r, 0, TAU); } ctx.fill();
     }
     ctx.globalAlpha = 1;
     drawSkier(ctx, g.x, SKIER_Y, g.vx);
-    ctx.font = '800 15px system-ui, -apple-system, "Segoe UI", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (const p of g.pops) { ctx.globalAlpha = Math.max(0, 1 - p.age / 0.9); ctx.fillStyle = p.good ? (th.night ? '#7dffb5' : '#17804a') : (th.night ? '#ff9a8f' : '#c2372d'); ctx.fillText(p.txt, Math.max(50, Math.min(W - 50, p.x)), Math.max(50, SKIER_Y + (p.d - g.dist) - 30 - p.age * 30)); }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    for (const p of g.pops) {
+      const best = p.good && p.txt.charAt(0) === 'P', px = Math.max(62, Math.min(W - 62, p.x)), py = Math.max(56, SKIER_Y + (p.d - g.dist) - 32 - p.age * 34);
+      ctx.globalAlpha = Math.max(0, 1 - p.age / 0.9); ctx.font = `800 ${best ? 17 : 15}${FACE}`;
+      ctx.lineWidth = 4; ctx.strokeStyle = th.night ? 'rgba(10,16,32,.9)' : 'rgba(255,255,255,.96)'; ctx.strokeText(p.txt, px, py);
+      ctx.fillStyle = !p.good ? (th.night ? '#ff9a8f' : '#c2372d') : best ? (th.night ? '#ffd76a' : '#a86a00') : (th.night ? '#7dffb5' : '#17804a'); ctx.fillText(p.txt, px, py);
+    }
     ctx.globalAlpha = 1;
     if (g.flash > 0) { ctx.fillStyle = `rgba(226,72,61,${Math.min(0.3, g.flash)})`; ctx.fillRect(0, 0, W, H); }
-    hud(ctx, th, nice(g.score), `Gate ${Math.min(GATES, g.gi + (g.state === 'over' ? 0 : 1))} of ${GATES}`, g.combo > 1 ? `Combo ${g.combo}` : `Level ${g.rank}`);
+    hud(ctx, th, nice(g.score), `Gate ${Math.min(GATES, g.gi + (g.state === 'over' ? 0 : 1))} of ${GATES}`, g.combo > 1 ? `Combo ${g.combo}` : `Level ${g.rank}`, g.dist / c.len, g.combo >= 3);
     if (g.state === 'count') banner(ctx, th, String(g.count), 'Get ready');
     if (g.state === 'paused') banner(ctx, th, 'Paused', 'Tap the slope or press P to carry on');
   }
@@ -522,7 +717,7 @@ const FUN = (() => {
     const cv = document.getElementById('fun-cv'); if (!cv || !F) return;
     const ctx = cv.getContext('2d'), th = themeNow(), c = buildCourse(today(), F.rank);
     scene(ctx, th, 0);
-    c.gates.forEach((gate, i) => { const y = SKIER_Y + gate.d - 200; if (y > -30 && y < H + 30) drawGate(ctx, gate, y, i, c.gap, th); });
+    c.gates.forEach((gate, i) => { const y = SKIER_Y + gate.d - 200; if (y > -40 && y < H + 40) drawGate(ctx, gate, y, i, c.gap, th, false); });
     drawSkier(ctx, W / 2, SKIER_Y, 0);
     hud(ctx, th, "Today's course", '', `Level ${F.rank}`);
     // the slope says where she stands, so nothing has to be scrolled to between runs
