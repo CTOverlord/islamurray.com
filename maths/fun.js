@@ -60,6 +60,9 @@ const FUN = (() => {
     { id: 'suit-holly', kind: 'suit', name: 'Holly green', price: 300, col: '#1f7a4a', since: '2026-12-21' },
     { id: 'trail-tinsel', kind: 'trail', name: 'Tinsel', price: 450, cols: ['#e2483d', '#e9b949', '#2e9e5b'], since: '2026-12-21' },
     { id: 'theme-eve', kind: 'theme', name: 'Christmas Eve', price: 1000, t: { snow: '#1a2640', shade: '#253556', tree: '#2a8a55', ink: '#fff3e2', hud: 'rgba(20,24,44,.82)', night: true }, streak: 7, since: '2026-12-21' },
+    { id: 'suit-midnight', kind: 'suit', name: 'Midnight blue', price: 300, col: '#1d3a8a', since: '2026-12-27' },
+    { id: 'trail-fireworks', kind: 'trail', name: 'Fireworks', price: 450, cols: ['#f0569c', '#ffd23f', '#5fd4f0', '#b46bff'], since: '2026-12-27' },
+    { id: 'theme-newyear', kind: 'theme', name: 'New Year night', price: 1000, t: { snow: '#1e1b40', shade: '#2b2756', tree: '#3f8f8a', ink: '#fff0f6', hud: 'rgba(26,22,52,.82)', night: true }, streak: 5, since: '2026-12-27' },
   ];
   const GEAR_BY = {};
   GEAR.forEach((g) => { GEAR_BY[g.id] = g; });
